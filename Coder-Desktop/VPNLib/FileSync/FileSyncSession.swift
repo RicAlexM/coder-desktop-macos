@@ -86,6 +86,27 @@ public struct FileSyncSession: Identifiable {
         errors = accumulateErrors(from: state)
     }
 
+    #if DEBUG
+        /// Constructs an in-memory session for the application's visual review mode.
+        public init(reviewID: String, request: CreateSyncSessionRequest, sizeBytes: UInt64 = 0, paused: Bool = false) {
+            self.init(state: .with {
+                $0.status = .watching
+                $0.session = .with {
+                    $0.identifier = reviewID
+                    $0.alpha = request.alpha.mutagenURL
+                    $0.beta = request.beta.mutagenURL
+                    $0.configuration.ignoreVcsmode = request.syncsVCSMetadata ? .propagate : .ignore
+                    if let workspaceID = request.workspaceID {
+                        $0.labels[Self.workspaceLabel] = workspaceID.uuidString
+                    }
+                    $0.paused = paused
+                }
+                $0.alphaState.totalFileSize = sizeBytes
+                $0.betaState.totalFileSize = sizeBytes
+            })
+        }
+    #endif
+
     public var statusAndErrors: String {
         var out = "\(status.type)\n\n\(status.description)"
         errors.forEach { out += "\n\t\($0)" }

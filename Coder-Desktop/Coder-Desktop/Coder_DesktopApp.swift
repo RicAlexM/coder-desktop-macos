@@ -10,6 +10,19 @@ import UserNotifications
 import VPNLib
 
 @main
+enum DesktopLauncher {
+    @MainActor
+    static func main() {
+        #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--workspace-sync-review") {
+                WorkspaceSyncReview.main()
+                return
+            }
+        #endif
+        DesktopApp.main()
+    }
+}
+
 struct DesktopApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var hidden: Bool = false

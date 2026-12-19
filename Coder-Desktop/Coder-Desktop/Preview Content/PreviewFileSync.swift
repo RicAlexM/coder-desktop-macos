@@ -1,45 +1,65 @@
-import Foundation
-import VPNLib
+#if DEBUG
+    import Combine
+    import Foundation
+    import VPNLib
 
-@MainActor
-final class PreviewFileSync: FileSyncDaemon {
-    var logFile: URL = .init(filePath: "~/log.txt")!
+    @MainActor
+    final class PreviewFileSync: FileSyncDaemon {
+        var logFile: URL = .init(filePath: "~/log.txt")
 
-    var sessionState: [VPNLib.FileSyncSession] = []
+        @Published var sessionState: [VPNLib.FileSyncSession]
+        @Published var state: DaemonState = .running
 
-    var state: DaemonState = .running
+        init(sessions: [VPNLib.FileSyncSession] = []) {
+            sessionState = sessions
+        }
 
-    init() {}
+        func refreshSessions() async {}
 
-    func refreshSessions() async {}
+        func tryStart() async {
+            state = .running
+        }
 
-    func tryStart() async {
-        state = .running
+        func stop() async {
+            state = .stopped
+        }
+
+        func createSession(
+            arg: CreateSyncSessionRequest,
+            promptCallback _: (@MainActor (String) -> Void)?
+        ) async throws(DaemonError) {
+            sessionState.append(.init(reviewID: UUID().uuidString, request: arg))
+        }
+
+        func deleteSessions(ids: [String]) async throws(DaemonError) {
+            sessionState.removeAll { ids.contains($0.id) }
+        }
+
+        func updateSessionMetadata(
+            id: String,
+            syncsVCSMetadata: Bool,
+            workspaceID: UUID,
+            promptCallback _: (@MainActor (String) -> Void)?
+        ) async throws(DaemonError) {
+            guard let index = sessionState.firstIndex(where: { $0.id == id }) else { return }
+            let session = sessionState[index]
+            sessionState[index] = .init(
+                reviewID: session.id,
+                request: .init(
+                    alpha: .init(path: session.alphaPath, protocolKind: .local),
+                    beta: .init(path: session.betaPath, protocolKind: .ssh(host: session.agentHost)),
+                    syncsVCSMetadata: syncsVCSMetadata,
+                    workspaceID: workspaceID
+                ),
+                sizeBytes: session.localSize.sizeBytes,
+                paused: session.status.isResumable
+            )
+        }
+
+        func pauseSessions(ids _: [String]) async throws(DaemonError) {}
+
+        func resumeSessions(ids _: [String]) async throws(DaemonError) {}
+
+        func resetSessions(ids _: [String]) async throws(DaemonError) {}
     }
-
-    func stop() async {
-        state = .stopped
-    }
-
-    func createSession(
-        arg _: CreateSyncSessionRequest,
-        promptCallback _: (
-            @MainActor (String) -> Void
-        )?
-    ) async throws(DaemonError) {}
-
-    func deleteSessions(ids _: [String]) async throws(VPNLib.DaemonError) {}
-
-    func updateSessionMetadata(
-        id _: String,
-        syncsVCSMetadata _: Bool,
-        workspaceID _: UUID,
-        promptCallback _: (@MainActor (String) -> Void)?
-    ) async throws(DaemonError) {}
-
-    func pauseSessions(ids _: [String]) async throws(VPNLib.DaemonError) {}
-
-    func resumeSessions(ids _: [String]) async throws(VPNLib.DaemonError) {}
-
-    func resetSessions(ids _: [String]) async throws(VPNLib.DaemonError) {}
-}
+#endif
