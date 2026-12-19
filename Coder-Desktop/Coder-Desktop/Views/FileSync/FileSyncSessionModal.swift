@@ -80,7 +80,9 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                 }
             }
             .formStyle(.grouped)
-            .frame(height: 262)
+            .scrollDisabled(true)
+            .scrollIndicators(.hidden)
+            .frame(height: 256)
             .padding(.horizontal)
             Divider()
             HStack {
