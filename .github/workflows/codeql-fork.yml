@@ -33,7 +33,7 @@ jobs:
       matrix:
         include:
           - language: swift
-            runner: macos-26
+            runner: macos-15
             build-mode: manual
           - language: actions
             runner: ubuntu-latest
@@ -50,11 +50,19 @@ jobs:
         if: matrix.language == 'swift'
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
-          xcode-version: '26.5.0'
+          xcode-version: '26.3.0'
 
       - name: Setup mise
         if: matrix.language == 'swift'
         uses: ./.github/actions/setup-mise
+
+      - name: Report runner resources
+        if: matrix.language == 'swift'
+        run: |
+          sw_vers
+          xcodebuild -version
+          sysctl hw.ncpu hw.memsize
+          df -h "$RUNNER_TEMP"
 
       - name: Generate native Xcode project
         if: matrix.language == 'swift'
@@ -81,18 +89,19 @@ jobs:
       - name: Build Coder Desktop for Swift analysis
         if: matrix.language == 'swift'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: |
           xcodebuild \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
             -scheme 'Coder Desktop' \
-            -configuration Debug \
+            -configuration Debug -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath "$RUNNER_TEMP/codeql-deriveddata" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/swift-packages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
             -scmProvider system -packageAuthorizationProvider netrc \
             -skipMacroValidation \
             -skipPackagePluginValidation \
+            -jobs 2 -showBuildTimingSummary \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
             build
@@ -101,3 +110,10 @@ jobs:
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
+
+      - name: Report failure diagnostics
+        if: failure() && matrix.language == 'swift'
+        run: |
+          df -h "$RUNNER_TEMP"
+          vm_stat
+          ps -A -r -o pid,etime,%cpu,%mem,comm | head -30 || true

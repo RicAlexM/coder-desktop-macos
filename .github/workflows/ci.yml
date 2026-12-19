@@ -22,8 +22,8 @@ concurrency:
 jobs:
   test:
     name: test
-    runs-on: ${{ github.repository_owner == 'coder' && 'depot-macos-26' || 'macos-26'}}
-    timeout-minutes: 40
+    runs-on: ${{ github.repository_owner == 'coder' && 'depot-macos-26' || 'macos-15' }}
+    timeout-minutes: 55
     env:
       GIT_TERMINAL_PROMPT: "0"
       # Depot's Xcode compilation caching remaps DerivedData to /^dd, which
@@ -42,10 +42,17 @@ jobs:
       - name: Switch XCode Version
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
-          xcode-version: "26.5.0"
+          xcode-version: ${{ github.repository_owner == 'coder' && '26.5.0' || '26.3.0' }}
 
       - name: Setup mise
         uses: ./.github/actions/setup-mise
+
+      - name: Report runner resources
+        run: |
+          sw_vers
+          xcodebuild -version
+          sysctl hw.ncpu hw.memsize
+          df -h "$RUNNER_TEMP"
 
       - name: Generate native Xcode project
         run: make
@@ -60,10 +67,43 @@ jobs:
             -disableAutomaticPackageResolution \
             -scmProvider system -packageAuthorizationProvider netrc
 
-      - name: Run make test
-        timeout-minutes: 25
+      - name: Build native test targets
+        timeout-minutes: 30
         run: |
-          make test PACKAGEFLAGS="-disableAutomaticPackageResolution -skipPackageUpdates -scmProvider system -packageAuthorizationProvider netrc -clonedSourcePackagesDirPath $RUNNER_TEMP/swift-packages"
+          xcodebuild \
+            -project Coder-Desktop/Coder-Desktop.xcodeproj \
+            -scheme 'Coder Desktop' -testPlan Coder-Desktop \
+            -configuration Debug -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$RUNNER_TEMP/test-deriveddata" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/swift-packages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -scmProvider system -packageAuthorizationProvider netrc \
+            -skipMacroValidation -skipPackagePluginValidation \
+            -jobs 2 -showBuildTimingSummary \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            build-for-testing
+
+      - name: Run native tests
+        timeout-minutes: 10
+        run: |
+          xcodebuild \
+            -project Coder-Desktop/Coder-Desktop.xcodeproj \
+            -scheme 'Coder Desktop' -testPlan Coder-Desktop \
+            -configuration Debug -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$RUNNER_TEMP/test-deriveddata" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/swift-packages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -scmProvider system -packageAuthorizationProvider netrc \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            test-without-building
+
+      - name: Report failure diagnostics
+        if: failure()
+        run: |
+          df -h "$RUNNER_TEMP"
+          vm_stat
+          ps -A -r -o pid,etime,%cpu,%mem,comm | head -30 || true
 
   format:
     name: fmt
