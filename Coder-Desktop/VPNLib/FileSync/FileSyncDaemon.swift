@@ -19,6 +19,12 @@ public protocol FileSyncDaemon: ObservableObject {
         arg: CreateSyncSessionRequest,
         promptCallback: (@MainActor (String) -> Void)?
     ) async throws(DaemonError)
+    func updateSessionMetadata(
+        id: String,
+        syncsVCSMetadata: Bool,
+        workspaceID: UUID,
+        promptCallback: (@MainActor (String) -> Void)?
+    ) async throws(DaemonError)
     func deleteSessions(ids: [String]) async throws(DaemonError)
     func pauseSessions(ids: [String]) async throws(DaemonError)
     func resumeSessions(ids: [String]) async throws(DaemonError)
@@ -347,13 +353,14 @@ public enum DaemonState {
     }
 }
 
-public enum DaemonError: Error {
+public enum DaemonError: LocalizedError {
     case daemonNotRunning
     case daemonStartFailure(Error)
     case connectionFailure(Error)
     case terminatedUnexpectedly
     case grpcFailure(Error)
     case invalidGrpcResponse(String)
+    case sessionUpdateFailure(String)
     case unexpectedStreamClosure
 
     public var description: String {
@@ -370,10 +377,13 @@ public enum DaemonError: Error {
             "Failed to communicate with daemon: \(error)"
         case let .invalidGrpcResponse(response):
             "Invalid gRPC response: \(response)"
+        case let .sessionUpdateFailure(message):
+            message
         case .unexpectedStreamClosure:
             "Unexpected stream closure"
         }
     }
 
+    public var errorDescription: String? { description }
     public var localizedDescription: String { description }
 }

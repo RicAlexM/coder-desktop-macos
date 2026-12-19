@@ -1,10 +1,19 @@
 internal import MutagenProto
+import Foundation
 import SwiftUI
 
 public struct FileSyncSession: Identifiable {
     public let id: String
     public let alphaPath: String
     public let name: String
+    public let syncsVCSMetadata: Bool
+    public let workspaceID: UUID?
+    public let replacesSessionID: String?
+
+    let rawSession: Synchronization_Session
+    static let workspaceLabel = "coder-workspace-id"
+    static let replacesSessionLabel = "coder-replaces-session"
+    static let resumeReplacementLabel = "coder-resume-replacement"
 
     public let agentHost: String
     public let betaPath: String
@@ -18,6 +27,10 @@ public struct FileSyncSession: Identifiable {
     init(state: Synchronization_State) {
         id = state.session.identifier
         name = state.session.name
+        rawSession = state.session
+        syncsVCSMetadata = state.session.configuration.ignoreVcsmode != .ignore
+        workspaceID = state.session.labels[Self.workspaceLabel].flatMap(UUID.init(uuidString:))
+        replacesSessionID = state.session.labels[Self.replacesSessionLabel]
 
         // If the protocol isn't what we expect for alpha or beta, show unknown
         alphaPath = if state.session.alpha.protocol == Url_Protocol.local, !state.session.alpha.path.isEmpty {

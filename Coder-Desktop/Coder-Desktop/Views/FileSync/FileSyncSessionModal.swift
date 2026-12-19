@@ -5,6 +5,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     var existingSession: FileSyncSession?
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var vpn: VPN
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var fileSync: FS
 
     @State private var localPath: String = ""
@@ -47,6 +48,14 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                         }
                         // HACK: Silence error logs for no-selection.
                         Divider().tag(nil as String?)
+                    }
+                }
+                if let agent = agents.first(where: { $0.primaryHost == remoteHostname }) {
+                    Section {
+                        LabeledContent("Git metadata", value: appState.gitMetadataWorkspaceIDs.contains(agent.wsID)
+                            ? "Included" : "Ignored")
+                    } footer: {
+                        Text("Set in Workspace Sync Settings and applied to all syncs in this workspace.")
                     }
                 }
                 Section {
@@ -99,7 +108,9 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
 
     func submit() async {
         createError = nil
-        guard let remoteHostname else {
+        guard let remoteHostname,
+              let agent = vpn.menuState.agents.values.first(where: { $0.primaryHost == remoteHostname })
+        else {
             return
         }
         loading = true
@@ -111,7 +122,9 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
             try await fileSync.createSession(
                 arg: .init(
                     alpha: .init(path: localPath, protocolKind: .local),
-                    beta: .init(path: remotePath, protocolKind: .ssh(host: remoteHostname))
+                    beta: .init(path: remotePath, protocolKind: .ssh(host: remoteHostname)),
+                    syncsVCSMetadata: appState.gitMetadataWorkspaceIDs.contains(agent.wsID),
+                    workspaceID: agent.wsID
                 ),
                 promptCallback: { lastPromptMessage = $0 }
             )

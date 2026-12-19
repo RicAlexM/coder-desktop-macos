@@ -1,4 +1,5 @@
 internal import MutagenProto
+import Foundation
 
 public extension MutagenDaemon {
     func refreshSessions() async {
@@ -29,29 +30,132 @@ public extension MutagenDaemon {
                 throw error
             }
         }
-        try await withPrompter(promptCallback: promptCallback) { promptID throws(DaemonError) in
-            let req = Synchronization_CreateRequest.with { req in
-                req.prompter = promptID
-                req.specification = .with { spec in
-                    spec.alpha = arg.alpha.mutagenURL
-                    spec.beta = arg.beta.mutagenURL
-                    // TODO: Ingest configs from somewhere
-                    spec.configuration = .with {
-                        // ALWAYS ignore VCS directories for now
-                        // https://mutagen.io/documentation/synchronization/version-control-systems/
-                        $0.ignoreVcsmode = .ignore
-                    }
-                    spec.configurationAlpha = Synchronization_Configuration()
-                    spec.configurationBeta = Synchronization_Configuration()
-                }
+        guard case .running = state else { throw .daemonNotRunning }
+        let specification = Synchronization_CreationSpecification.with {
+            $0.alpha = arg.alpha.mutagenURL
+            $0.beta = arg.beta.mutagenURL
+            $0.configuration = .with {
+                $0.ignoreVcsmode = arg.syncsVCSMetadata ? .propagate : .ignore
+            }
+            $0.configurationAlpha = Synchronization_Configuration()
+            $0.configurationBeta = Synchronization_Configuration()
+            if let workspaceID = arg.workspaceID {
+                $0.labels[FileSyncSession.workspaceLabel] = workspaceID.uuidString
+            }
+        }
+        _ = try await createSession(specification: specification, promptCallback: promptCallback)
+        await refreshSessions()
+    }
+
+    private func createSession(
+        specification: Synchronization_CreationSpecification,
+        promptCallback: (@MainActor (String) -> Void)?
+    ) async throws(DaemonError) -> String {
+        guard case .running = state else { throw .daemonNotRunning }
+        return try await withPrompter(promptCallback: promptCallback) { promptID throws(DaemonError) in
+            let req = Synchronization_CreateRequest.with {
+                $0.prompter = promptID
+                $0.specification = specification
             }
             do {
-                _ = try await client!.sync.create(req, options: .timeout(sessionMgmtReqTimeout * 4))
+                return try await client!.sync.create(req, options: .timeout(sessionMgmtReqTimeout * 4)).session
             } catch {
                 throw .grpcFailure(error)
             }
         }
+    }
+
+    func updateSessionMetadata(
+        id: String,
+        syncsVCSMetadata: Bool,
+        workspaceID: UUID,
+        promptCallback: (@MainActor (String) -> Void)? = nil
+    ) async throws(DaemonError) {
         await refreshSessions()
+        guard case .running = state else { throw .daemonNotRunning }
+        guard let original = sessionState.first(where: { $0.id == id }) else {
+            throw .sessionUpdateFailure("The original sync session could not be found. Refresh and try again.")
+        }
+        guard original.syncsVCSMetadata != syncsVCSMetadata else { return }
+
+        // A paused replacement can survive an interrupted migration. Reuse it on retry.
+        let replacement = sessionState.first { $0.replacesSessionID == id }
+        if let replacement, replacement.syncsVCSMetadata != syncsVCSMetadata {
+            throw .sessionUpdateFailure("Finish the previous metadata update before changing the setting again.")
+        }
+        let shouldResume = replacement.map {
+            $0.rawSession.labels[FileSyncSession.resumeReplacementLabel] == "true"
+        } ?? !original.rawSession.paused
+
+        if !original.rawSession.paused {
+            guard case .ok = original.status, original.errors.isEmpty else {
+                throw .sessionUpdateFailure("Wait for the sync session to finish and resolve any conflicts first.")
+            }
+            // Flush pending changes before replacing the session's synchronization history.
+            try await withPrompter(promptCallback: promptCallback) { promptID throws(DaemonError) in
+                do {
+                    _ = try await client!.sync.flush(Synchronization_FlushRequest.with {
+                        $0.prompter = promptID
+                        $0.selection = .with { $0.specifications = [id] }
+                    }, options: .timeout(sessionMgmtReqTimeout * 4))
+                } catch {
+                    throw .grpcFailure(error)
+                }
+            }
+            await refreshSessions()
+            guard case .running = state else { throw .daemonNotRunning }
+            guard let current = sessionState.first(where: { $0.id == id }),
+                  case .ok = current.status, current.errors.isEmpty
+            else {
+                throw .sessionUpdateFailure("The session has pending changes or conflicts. Try again when it is watching.")
+            }
+        }
+
+        // Mutagen cannot edit VCS mode in place. Create the replacement paused, keeping the
+        // original until creation succeeds. Two sessions must never synchronize the same paths.
+        let replacementID: String
+        if let replacement {
+            replacementID = replacement.id
+        } else {
+            let spec = Synchronization_CreationSpecification.with {
+                $0.alpha = original.rawSession.alpha
+                $0.beta = original.rawSession.beta
+                $0.configuration = original.rawSession.configuration
+                $0.configuration.ignoreVcsmode = syncsVCSMetadata ? .propagate : .ignore
+                $0.configurationAlpha = original.rawSession.configurationAlpha
+                $0.configurationBeta = original.rawSession.configurationBeta
+                $0.name = original.rawSession.name
+                $0.labels = original.rawSession.labels
+                $0.labels[FileSyncSession.workspaceLabel] = workspaceID.uuidString
+                $0.labels[FileSyncSession.replacesSessionLabel] = id
+                $0.labels[FileSyncSession.resumeReplacementLabel] = shouldResume ? "true" : "false"
+                $0.paused = true
+            }
+            replacementID = try await createSession(specification: spec, promptCallback: promptCallback)
+            await refreshSessions()
+        }
+
+        guard case .running = state else { throw .daemonNotRunning }
+        guard sessionState.contains(where: { $0.id == replacementID && $0.rawSession.paused }) else {
+            throw .sessionUpdateFailure("The paused replacement could not be verified. Refresh and try again.")
+        }
+        if !original.rawSession.paused { try await pauseSessions(ids: [id]) }
+        guard case .running = state else { throw .daemonNotRunning }
+        guard sessionState.contains(where: { $0.id == id && $0.rawSession.paused }) else {
+            throw .sessionUpdateFailure("The original session could not be paused. Refresh and try again.")
+        }
+        try await deleteSessions(ids: [id])
+        guard case .running = state else { throw .daemonNotRunning }
+        guard !sessionState.contains(where: { $0.id == id }) else {
+            throw .sessionUpdateFailure("The original session could not be removed. Refresh and try again.")
+        }
+        if shouldResume {
+            do {
+                try await resumeSessions(ids: [replacementID])
+            } catch {
+                throw .sessionUpdateFailure("The replacement was created but could not resume. Resume it in File Sync.")
+            }
+        }
     }
 
     func deleteSessions(ids: [String]) async throws(DaemonError) {
@@ -136,10 +240,14 @@ public extension MutagenDaemon {
 public struct CreateSyncSessionRequest {
     public let alpha: Endpoint
     public let beta: Endpoint
+    public let syncsVCSMetadata: Bool
+    public let workspaceID: UUID?
 
-    public init(alpha: Endpoint, beta: Endpoint) {
+    public init(alpha: Endpoint, beta: Endpoint, syncsVCSMetadata: Bool = false, workspaceID: UUID? = nil) {
         self.alpha = alpha
         self.beta = beta
+        self.syncsVCSMetadata = syncsVCSMetadata
+        self.workspaceID = workspaceID
     }
 }
 

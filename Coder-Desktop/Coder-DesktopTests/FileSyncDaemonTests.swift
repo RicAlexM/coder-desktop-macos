@@ -102,6 +102,60 @@ class FileSyncDaemonTests {
     }
 
     @Test
+    func workspaceMetadataMigration() async throws {
+        let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
+        let workspaceID = UUID()
+        let oldRepository = mutagenAlphaDirectory.appending(path: "existing/.git")
+        try FileManager.default.createDirectory(at: oldRepository, withIntermediateDirectories: true)
+        try "ref: refs/heads/main".write(to: oldRepository.appending(path: "HEAD"), atomically: true, encoding: .utf8)
+        let trackedFile = mutagenAlphaDirectory.appending(path: "existing/file.txt")
+        try "example".write(to: trackedFile, atomically: true, encoding: .utf8)
+
+        try await daemon.createSession(arg: .init(
+            alpha: .init(path: mutagenAlphaDirectory.path(), protocolKind: .local),
+            beta: .init(path: mutagenBetaDirectory.path(), protocolKind: .local)
+        ))
+        let original = try #require(daemon.sessionState.first)
+        #expect(!original.syncsVCSMetadata)
+        #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(100)) { @MainActor in
+            FileManager.default.fileExists(atPath: self.mutagenBetaDirectory.appending(path: "existing/file.txt").path())
+        })
+        #expect(!FileManager.default.fileExists(
+            atPath: mutagenBetaDirectory.appending(path: "existing/.git/HEAD").path()
+        ))
+
+        try await daemon.pauseSessions(ids: [original.id])
+        try await daemon.updateSessionMetadata(id: original.id, syncsVCSMetadata: true, workspaceID: workspaceID)
+        let migrated = try #require(daemon.sessionState.first)
+        #expect(daemon.sessionState.count == 1)
+        #expect(migrated.id != original.id)
+        #expect(migrated.syncsVCSMetadata)
+        #expect(migrated.workspaceID == workspaceID)
+        #expect(migrated.status.isResumable)
+        try await daemon.resumeSessions(ids: [migrated.id])
+
+        #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(100)) { @MainActor in
+            FileManager.default.fileExists(atPath: self.mutagenBetaDirectory.appending(path: "existing/.git/HEAD").path())
+        })
+        let newRepository = mutagenAlphaDirectory.appending(path: "new/.git")
+        try FileManager.default.createDirectory(at: newRepository, withIntermediateDirectories: true)
+        try "ref: refs/heads/main".write(to: newRepository.appending(path: "HEAD"), atomically: true, encoding: .utf8)
+        #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(100)) { @MainActor in
+            FileManager.default.fileExists(atPath: self.mutagenBetaDirectory.appending(path: "new/.git/HEAD").path())
+        })
+
+        try await daemon.pauseSessions(ids: [migrated.id])
+        try await daemon.updateSessionMetadata(id: migrated.id, syncsVCSMetadata: false, workspaceID: workspaceID)
+        let disabled = try #require(daemon.sessionState.first)
+        #expect(!disabled.syncsVCSMetadata)
+        #expect(disabled.status.isResumable)
+        #expect(FileManager.default.fileExists(
+            atPath: mutagenBetaDirectory.appending(path: "existing/.git/HEAD").path()
+        ))
+        try await daemon.deleteSessions(ids: [disabled.id])
+    }
+
+    @Test
     func autoStopStart() async throws {
         let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
         #expect(statesEqual(daemon.state, .stopped))

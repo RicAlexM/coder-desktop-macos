@@ -1,3 +1,4 @@
+import Foundation
 import VPNLib
 
 @MainActor
@@ -28,6 +29,13 @@ final class PreviewFileSync: FileSyncDaemon {
     ) async throws(DaemonError) {}
 
     func deleteSessions(ids _: [String]) async throws(VPNLib.DaemonError) {}
+
+    func updateSessionMetadata(
+        id _: String,
+        syncsVCSMetadata _: Bool,
+        workspaceID _: UUID,
+        promptCallback _: (@MainActor (String) -> Void)?
+    ) async throws(DaemonError) {}
 
     func pauseSessions(ids _: [String]) async throws(VPNLib.DaemonError) {}
 

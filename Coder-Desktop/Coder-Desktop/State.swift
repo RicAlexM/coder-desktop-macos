@@ -89,6 +89,13 @@ class AppState: ObservableObject {
         }
     }
 
+    @Published var gitMetadataWorkspaceIDs: Set<UUID> {
+        didSet {
+            guard persistent else { return }
+            UserDefaults.standard.set(gitMetadataWorkspaceIDs.map(\.uuidString), forKey: Keys.gitMetadataWorkspaces)
+        }
+    }
+
     func tunnelProviderProtocol() -> NETunnelProviderProtocol? {
         if !hasSession { return nil }
         let proto = NETunnelProviderProtocol()
@@ -124,6 +131,9 @@ class AppState: ObservableObject {
             ? UserDefaults.standard.bool(forKey: Keys.dangerousDisableCoderSignatureValidation)
             : false
         keychain = Keychain(service: Bundle.main.bundleIdentifier!)
+        _gitMetadataWorkspaceIDs = Published(initialValue: persistent ? Set(
+            (UserDefaults.standard.stringArray(forKey: Keys.gitMetadataWorkspaces) ?? []).compactMap(UUID.init(uuidString:))
+        ) : [])
         _hasSession = Published(initialValue: persistent ? UserDefaults.standard.bool(forKey: Keys.hasSession) : false)
         _baseAccessURL = Published(
             initialValue: persistent ? UserDefaults.standard.url(forKey: Keys.baseAccessURL) : nil
@@ -248,6 +258,7 @@ class AppState: ObservableObject {
         static let dangerousDisableCoderSignatureValidation = "DangerousDisableCoderSignatureValidation"
         static let skipHiddenIconAlert = "SkipHiddenIconAlert"
         static let trustedAppSchemes = "TrustedAppSchemes"
+        static let gitMetadataWorkspaces = "GitMetadataWorkspaces"
     }
 }
 

@@ -55,6 +55,13 @@ class MockFileSyncDaemon: FileSyncDaemon {
         promptCallback _: (@MainActor (String) -> Void)?
     ) async throws(DaemonError) {}
 
+    func updateSessionMetadata(
+        id _: String,
+        syncsVCSMetadata _: Bool,
+        workspaceID _: UUID,
+        promptCallback _: (@MainActor (String) -> Void)?
+    ) async throws(DaemonError) {}
+
     func pauseSessions(ids _: [String]) async throws(VPNLib.DaemonError) {}
 
     func resumeSessions(ids _: [String]) async throws(VPNLib.DaemonError) {}
