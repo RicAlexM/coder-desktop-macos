@@ -45,7 +45,9 @@
                     .environmentObject(vpn)
                     .environmentObject(fileSync)
                     .showDockIconWhenOpen()
+                    .onAppear { appActivate() }
             }
+            .defaultLaunchBehavior(.presented)
             .defaultSize(width: 860, height: 320)
         }
     }
