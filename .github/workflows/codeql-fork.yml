@@ -21,7 +21,7 @@ jobs:
     if: github.repository == 'RicAlexM/coder-desktop-macos'
     name: Analyze (${{ matrix.language }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 65
+    timeout-minutes: 90
     env:
       GIT_TERMINAL_PROMPT: "0"
     permissions:
@@ -80,6 +80,30 @@ jobs:
             -disableAutomaticPackageResolution \
             -scmProvider system -packageAuthorizationProvider netrc
 
+      # Build the dependencies in the same Rosetta/ARM64 environment as the tracer.
+      # A second build recompiles the application targets using the warm dependencies.
+      - name: Prepare native build dependencies
+        if: matrix.language == 'swift'
+        timeout-minutes: 35
+        run: |
+          arch -x86_64 /usr/bin/xcodebuild \
+            -project Coder-Desktop/Coder-Desktop.xcodeproj \
+            -scheme 'Coder Desktop' \
+            -configuration Debug -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/codeql-deriveddata" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/swift-packages" \
+            -disableAutomaticPackageResolution -skipPackageUpdates \
+            -scmProvider system -packageAuthorizationProvider netrc \
+            -skipMacroValidation -skipPackagePluginValidation \
+            -jobs 2 -showBuildTimingSummary \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
+            build
+          # Invalidate every intermediate target in our Xcode project, retaining Swift package products.
+          project_intermediates="$RUNNER_TEMP/codeql-deriveddata/Build/Intermediates.noindex/Coder-Desktop.build"
+          test -d "$project_intermediates"
+          rm -rf -- "$project_intermediates"
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
@@ -113,12 +137,56 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
             build
 
-      - name: Analyze and upload results
+      - name: Analyze results
+        id: analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
+          upload: ${{ matrix.language == 'swift' && 'failure-only' || 'always' }}
           ram: ${{ matrix.language == 'swift' && '4608' || '' }}
           threads: ${{ matrix.language == 'swift' && '2' || '' }}
+
+      - name: Verify Swift application source coverage
+        if: matrix.language == 'swift'
+        env:
+          DATABASE_LOCATIONS: ${{ steps.analysis.outputs.db-locations }}
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import subprocess
+          import zipfile
+          from pathlib import Path
+
+          database = Path(json.loads(os.environ["DATABASE_LOCATIONS"])["swift"])
+          app_targets = [
+              "Coder-Desktop/Coder-Desktop",
+              "Coder-Desktop/Coder-DesktopHelper",
+              "Coder-Desktop/CoderSDK",
+              "Coder-Desktop/VPNLib",
+              "Coder-Desktop/VPN",
+          ]
+          tracked = subprocess.check_output(["git", "ls-files", "-z", "--", *app_targets]).decode().split("\0")
+          expected = sorted(path for path in tracked if path.endswith(".swift"))
+          if not expected:
+              raise SystemExit("No tracked application Swift files found.")
+          with zipfile.ZipFile(database / "src.zip") as archive:
+              archived = archive.namelist()
+          missing = [path for path in expected if not any(
+              entry == path or entry.endswith("/" + path) for entry in archived
+          )]
+          print(f"Verified {len(expected) - len(missing)} of {len(expected)} application Swift files in the CodeQL source archive.")
+          if missing:
+              print("Missing application source files:\n" + "\n".join(missing))
+              raise SystemExit(1)
+          PYTHON
+
+      - name: Upload verified Swift analysis
+        if: matrix.language == 'swift'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ steps.analysis.outputs.sarif-output }}
+          category: /language:swift
 
       - name: Report failure diagnostics
         if: failure() && matrix.language == 'swift'
