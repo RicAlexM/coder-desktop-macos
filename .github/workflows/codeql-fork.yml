@@ -21,7 +21,7 @@ jobs:
     if: github.repository == 'RicAlexM/coder-desktop-macos'
     name: Analyze (${{ matrix.language }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 50
+    timeout-minutes: 65
     env:
       GIT_TERMINAL_PROMPT: "0"
     permissions:
@@ -86,11 +86,16 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended
+          # Native compilation and the Swift extractor must fit into the 7 GB hosted runner.
+          ram: ${{ matrix.language == 'swift' && '3072' || '' }}
+          threads: ${{ matrix.language == 'swift' && '1' || '' }}
 
       - name: Build Coder Desktop for Swift analysis
         if: matrix.language == 'swift'
         shell: bash
-        timeout-minutes: 30
+        timeout-minutes: 40
+        env:
+          SWIFTPM_MAX_CONCURRENT_OPERATIONS: '1'
         run: |
           xcodebuild \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
@@ -102,7 +107,7 @@ jobs:
             -scmProvider system -packageAuthorizationProvider netrc \
             -skipMacroValidation \
             -skipPackagePluginValidation \
-            -jobs 2 -showBuildTimingSummary \
+            -jobs 1 -showBuildTimingSummary \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
             build
@@ -111,6 +116,8 @@ jobs:
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
+          ram: ${{ matrix.language == 'swift' && '4608' || '' }}
+          threads: ${{ matrix.language == 'swift' && '2' || '' }}
 
       - name: Report failure diagnostics
         if: failure() && matrix.language == 'swift'
