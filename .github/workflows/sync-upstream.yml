@@ -23,9 +23,12 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-          token: ${{ github.token }}
+          persist-credentials: false
 
       - name: Merge upstream main into fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
         shell: bash
         run: |
           set -euo pipefail
@@ -58,7 +61,7 @@ jobs:
           fi
 
           # A normal push cannot overwrite any fork commits added after checkout.
-          if ! git push origin HEAD:refs/heads/main; then
+          if ! git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:refs/heads/main; then
             echo '::error::Could not update fork main. Check concurrent changes and branch rules.'
             echo 'The merge was not pushed. Resolve the push failure and rerun synchronization.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
