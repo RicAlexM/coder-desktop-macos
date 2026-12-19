@@ -1,0 +1,61 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream-sync-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'RicAlexM/coder-desktop-macos' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out fork main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          # The built-in token is sufficient for ordinary code updates. GitHub may
+          # require workflow-write permission when upstream changes Actions files.
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+
+      - name: Merge upstream main into fork
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/coder/coder-desktop-macos.git refs/heads/main
+          upstream_commit=$(git rev-parse FETCH_HEAD)
+          fork_commit=$(git rev-parse HEAD)
+
+          if git merge-base --is-ancestor "$upstream_commit" "$fork_commit"; then
+            echo 'Fork main already contains upstream main.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          if ! git merge --no-ff --no-edit "$upstream_commit"; then
+            echo '::error::Upstream merge failed. Resolve the conflict in the fork before retrying.'
+            git diff --name-only --diff-filter=U
+            git merge --abort 2>/dev/null || true
+            echo 'Upstream changes need manual resolution. The fork was not updated.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          # A normal push cannot overwrite any fork commits added after checkout.
+          if ! git push origin HEAD:refs/heads/main; then
+            echo '::error::Could not update fork main. Check concurrent changes, branch rules, or workflow-write permission.'
+            echo 'The merge was not pushed. If GitHub rejected an Actions file change, review and merge upstream manually or configure a repository-scoped UPSTREAM_SYNC_TOKEN with Contents and Workflows write permissions.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          echo "Merged upstream \`$upstream_commit\` into fork main (\`$fork_commit\`)." >> "$GITHUB_STEP_SUMMARY"
