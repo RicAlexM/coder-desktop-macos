@@ -23,9 +23,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-          # The built-in token is sufficient for ordinary code updates. GitHub may
-          # require workflow-write permission when upstream changes Actions files.
-          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+          token: ${{ github.token }}
 
       - name: Merge upstream main into fork
         shell: bash
@@ -51,10 +49,18 @@ jobs:
             exit 1
           fi
 
+          # Review changes to the fork's automation before accepting them.
+          if ! git diff --quiet "$fork_commit" HEAD -- .github/workflows/; then
+            echo '::error::Upstream changes GitHub Actions workflows. Review and merge upstream manually.'
+            git diff --name-status "$fork_commit" HEAD -- .github/workflows/
+            echo 'Upstream workflow changes need review. The fork was not updated.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
           # A normal push cannot overwrite any fork commits added after checkout.
           if ! git push origin HEAD:refs/heads/main; then
-            echo '::error::Could not update fork main. Check concurrent changes, branch rules, or workflow-write permission.'
-            echo 'The merge was not pushed. If GitHub rejected an Actions file change, review and merge upstream manually or configure a repository-scoped UPSTREAM_SYNC_TOKEN with Contents and Workflows write permissions.' >> "$GITHUB_STEP_SUMMARY"
+            echo '::error::Could not update fork main. Check concurrent changes and branch rules.'
+            echo 'The merge was not pushed. Resolve the push failure and rerun synchronization.' >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
