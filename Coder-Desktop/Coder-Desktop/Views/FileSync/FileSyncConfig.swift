@@ -4,12 +4,10 @@ import VPNLib
 struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
     @EnvironmentObject var vpn: VPN
     @EnvironmentObject var fileSync: FS
-    @EnvironmentObject var appState: AppState
 
     @State private var selection: FileSyncSession.ID?
     @State private var addingNewSession: Bool = false
     @State private var editingSession: FileSyncSession?
-    @State private var showingWorkspaceSettings = false
 
     @State private var loading: Bool = false
     @State private var actionError: DaemonError?
@@ -63,9 +61,6 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
         }.sheet(item: $editingSession) { session in
             FileSyncSessionModal<VPN, FS>(existingSession: session)
                 .frame(width: 700)
-        }.sheet(isPresented: $showingWorkspaceSettings) {
-            WorkspaceGitMetadataSettingsView(workspaces: workspaceOptions, onApply: applyWorkspaceMetadata)
-                .frame(width: 540)
         }.alert("Error", isPresented: Binding(
             get: { actionError != nil },
             set: { isPresented in
@@ -131,14 +126,6 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
                         .help("Create")
                 }.disabled(vpn.menuState.agents.isEmpty)
                 sessionControls
-                Spacer()
-                Button {
-                    showingWorkspaceSettings = true
-                } label: {
-                    Label("Workspace Sync Settings…", systemImage: "gearshape")
-                        .padding(.trailing, 8)
-                }
-                .disabled(vpn.menuState.workspaces.isEmpty)
             }
             .buttonStyle(.borderless)
         }
@@ -174,51 +161,6 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
                             .help("Reset")
                     }
             }
-        }
-    }
-
-    private var workspaceOptions: [WorkspaceGitMetadataOption] {
-        vpn.menuState.workspaces.values.sorted().map { workspace in
-            let sessions = sessionsForWorkspace(workspace.id)
-            return .init(
-                id: workspace.id,
-                name: workspace.name,
-                enabled: appState.gitMetadataWorkspaceIDs.contains(workspace.id),
-                sessionCount: sessions.count,
-                includedSessionCount: sessions.filter(\.syncsVCSMetadata).count,
-                hasKnownAgent: vpn.menuState.agents.values.contains { $0.wsID == workspace.id }
-            )
-        }
-    }
-
-    private func sessionsForWorkspace(_ workspaceID: UUID) -> [FileSyncSession] {
-        let hosts = Set(vpn.menuState.agents.values.filter { $0.wsID == workspaceID }
-            .flatMap(\.hosts).map { $0.lowercased() })
-        let sessions = fileSync.sessionState.filter { session in
-            if let id = session.workspaceID { return id == workspaceID }
-            return hosts.contains(session.agentHost.lowercased())
-        }
-        let ids = Set(sessions.map(\.id))
-        // A replacement whose original still exists is an unfinished migration of that session.
-        return sessions.filter { session in
-            session.replacesSessionID.map { !ids.contains($0) } ?? true
-        }
-    }
-
-    private func applyWorkspaceMetadata(workspaceID: UUID, enabled: Bool) async throws {
-        if enabled {
-            appState.gitMetadataWorkspaceIDs.insert(workspaceID)
-        } else {
-            appState.gitMetadataWorkspaceIDs.remove(workspaceID)
-        }
-        let sessions = sessionsForWorkspace(workspaceID).filter { $0.syncsVCSMetadata != enabled }
-        for session in sessions {
-            try await fileSync.updateSessionMetadata(
-                id: session.id,
-                syncsVCSMetadata: enabled,
-                workspaceID: workspaceID,
-                promptCallback: nil
-            )
         }
     }
 

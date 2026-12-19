@@ -14,7 +14,9 @@ enum DesktopLauncher {
     @MainActor
     static func main() {
         #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--workspace-sync-review") {
+            if ProcessInfo.processInfo.arguments.contains("--workspace-sync-review")
+                || Bundle.main.object(forInfoDictionaryKey: "CoderWorkspaceSyncReview") as? Bool == true
+            {
                 WorkspaceSyncReview.main()
                 return
             }
