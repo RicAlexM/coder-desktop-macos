@@ -23,7 +23,9 @@ jobs:
   test:
     name: test
     runs-on: ${{ github.repository_owner == 'coder' && 'depot-macos-26' || 'macos-26'}}
+    timeout-minutes: 40
     env:
+      GIT_TERMINAL_PROMPT: "0"
       # Depot's Xcode compilation caching remaps DerivedData to /^dd, which
       # breaks the path swift-protobuf's protoc uses to find the well-known
       # type protos (google/protobuf/*.proto) during codegen.
@@ -45,7 +47,23 @@ jobs:
       - name: Setup mise
         uses: ./.github/actions/setup-mise
 
-      - run: make test
+      - name: Generate native Xcode project
+        run: make
+
+      - name: Resolve locked Swift packages
+        timeout-minutes: 10
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project Coder-Desktop/Coder-Desktop.xcodeproj \
+            -scheme 'Coder Desktop' \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/swift-packages" \
+            -disableAutomaticPackageResolution \
+            -scmProvider system -packageAuthorizationProvider netrc
+
+      - name: Run make test
+        timeout-minutes: 25
+        run: |
+          make test PACKAGEFLAGS="-disableAutomaticPackageResolution -skipPackageUpdates -scmProvider system -packageAuthorizationProvider netrc -clonedSourcePackagesDirPath $RUNNER_TEMP/swift-packages"
 
   format:
     name: fmt
