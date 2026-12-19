@@ -88,65 +88,95 @@ public extension MutagenDaemon {
         } ?? !original.rawSession.paused
 
         if !original.rawSession.paused {
-            guard case .ok = original.status, original.errors.isEmpty else {
-                throw .sessionUpdateFailure("Wait for the sync session to finish and resolve any conflicts first.")
-            }
-            // Flush pending changes before replacing the session's synchronization history.
-            try await withPrompter(promptCallback: promptCallback) { promptID throws(DaemonError) in
-                do {
-                    _ = try await client!.sync.flush(Synchronization_FlushRequest.with {
-                        $0.prompter = promptID
-                        $0.selection = .with { $0.specifications = [id] }
-                    }, options: .timeout(sessionMgmtReqTimeout * 4))
-                } catch {
-                    throw .grpcFailure(error)
-                }
-            }
-            await refreshSessions()
-            guard case .running = state else { throw .daemonNotRunning }
-            guard let current = sessionState.first(where: { $0.id == id }),
-                  case .ok = current.status, current.errors.isEmpty
-            else {
-                throw .sessionUpdateFailure("The session has pending changes or conflicts. Try again when it is watching.")
-            }
+            try await flushForMetadataUpdate(original, promptCallback: promptCallback)
         }
 
-        // Mutagen cannot edit VCS mode in place. Create the replacement paused, keeping the
-        // original until creation succeeds. Two sessions must never synchronize the same paths.
-        let replacementID: String
-        if let replacement {
-            replacementID = replacement.id
+        let replacementID: String = if let replacement {
+            replacement.id
         } else {
-            let spec = Synchronization_CreationSpecification.with {
-                $0.alpha = original.rawSession.alpha
-                $0.beta = original.rawSession.beta
-                $0.configuration = original.rawSession.configuration
-                $0.configuration.ignoreVcsmode = syncsVCSMetadata ? .propagate : .ignore
-                $0.configurationAlpha = original.rawSession.configurationAlpha
-                $0.configurationBeta = original.rawSession.configurationBeta
-                $0.name = original.rawSession.name
-                $0.labels = original.rawSession.labels
-                $0.labels[FileSyncSession.workspaceLabel] = workspaceID.uuidString
-                $0.labels[FileSyncSession.replacesSessionLabel] = id
-                $0.labels[FileSyncSession.resumeReplacementLabel] = shouldResume ? "true" : "false"
-                $0.paused = true
-            }
-            replacementID = try await createSession(specification: spec, promptCallback: promptCallback)
-            await refreshSessions()
+            try await createMetadataReplacement(
+                original: original,
+                syncsVCSMetadata: syncsVCSMetadata,
+                workspaceID: workspaceID,
+                shouldResume: shouldResume,
+                promptCallback: promptCallback
+            )
         }
+        try await finishMetadataUpdate(original: original, replacementID: replacementID, shouldResume: shouldResume)
+    }
 
+    private func flushForMetadataUpdate(
+        _ original: FileSyncSession,
+        promptCallback: (@MainActor (String) -> Void)?
+    ) async throws(DaemonError) {
+        guard case .ok = original.status, original.errors.isEmpty else {
+            throw .sessionUpdateFailure("Wait for the sync session to finish and resolve any conflicts first.")
+        }
+        // Complete pending changes before replacing the session's synchronization history.
+        try await withPrompter(promptCallback: promptCallback) { promptID throws(DaemonError) in
+            do {
+                _ = try await client!.sync.flush(Synchronization_FlushRequest.with {
+                    $0.prompter = promptID
+                    $0.selection = .with { $0.specifications = [original.id] }
+                }, options: .timeout(sessionMgmtReqTimeout * 4))
+            } catch {
+                throw .grpcFailure(error)
+            }
+        }
+        await refreshSessions()
+        guard case .running = state else { throw .daemonNotRunning }
+        guard let current = sessionState.first(where: { $0.id == original.id }),
+              case .ok = current.status, current.errors.isEmpty
+        else {
+            throw .sessionUpdateFailure("Resolve conflicts, then retry when the session is watching.")
+        }
+    }
+
+    private func createMetadataReplacement(
+        original: FileSyncSession,
+        syncsVCSMetadata: Bool,
+        workspaceID: UUID,
+        shouldResume: Bool,
+        promptCallback: (@MainActor (String) -> Void)?
+    ) async throws(DaemonError) -> String {
+        // Mutagen cannot edit VCS mode in place. Keep the original until the replacement exists.
+        // The replacement starts paused so the two sessions cannot synchronize the same paths.
+        let spec = Synchronization_CreationSpecification.with {
+            $0.alpha = original.rawSession.alpha
+            $0.beta = original.rawSession.beta
+            $0.configuration = original.rawSession.configuration
+            $0.configuration.ignoreVcsmode = syncsVCSMetadata ? .propagate : .ignore
+            $0.configurationAlpha = original.rawSession.configurationAlpha
+            $0.configurationBeta = original.rawSession.configurationBeta
+            $0.name = original.rawSession.name
+            $0.labels = original.rawSession.labels
+            $0.labels[FileSyncSession.workspaceLabel] = workspaceID.uuidString
+            $0.labels[FileSyncSession.replacesSessionLabel] = original.id
+            $0.labels[FileSyncSession.resumeReplacementLabel] = shouldResume ? "true" : "false"
+            $0.paused = true
+        }
+        let id = try await createSession(specification: spec, promptCallback: promptCallback)
+        await refreshSessions()
+        return id
+    }
+
+    private func finishMetadataUpdate(
+        original: FileSyncSession,
+        replacementID: String,
+        shouldResume: Bool
+    ) async throws(DaemonError) {
         guard case .running = state else { throw .daemonNotRunning }
         guard sessionState.contains(where: { $0.id == replacementID && $0.rawSession.paused }) else {
             throw .sessionUpdateFailure("The paused replacement could not be verified. Refresh and try again.")
         }
-        if !original.rawSession.paused { try await pauseSessions(ids: [id]) }
+        if !original.rawSession.paused { try await pauseSessions(ids: [original.id]) }
         guard case .running = state else { throw .daemonNotRunning }
-        guard sessionState.contains(where: { $0.id == id && $0.rawSession.paused }) else {
+        guard sessionState.contains(where: { $0.id == original.id && $0.rawSession.paused }) else {
             throw .sessionUpdateFailure("The original session could not be paused. Refresh and try again.")
         }
-        try await deleteSessions(ids: [id])
+        try await deleteSessions(ids: [original.id])
         guard case .running = state else { throw .daemonNotRunning }
-        guard !sessionState.contains(where: { $0.id == id }) else {
+        guard !sessionState.contains(where: { $0.id == original.id }) else {
             throw .sessionUpdateFailure("The original session could not be removed. Refresh and try again.")
         }
         if shouldResume {

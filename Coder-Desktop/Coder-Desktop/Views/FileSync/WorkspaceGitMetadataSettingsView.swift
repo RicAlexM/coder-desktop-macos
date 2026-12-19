@@ -43,10 +43,10 @@ struct WorkspaceGitMetadataSettingsView: View {
                     Toggle("Sync Git metadata", isOn: $enabled)
                         .disabled(selected?.hasKnownAgent != true)
                 } footer: {
-                        Text("""
-                        Includes .git and other version-control metadata in every synchronized folder, \
-                        including repositories created later.
-                        """)
+                    Text("""
+                    Includes .git and other version-control metadata in every synchronized folder, \
+                    including repositories created later.
+                    """)
                 }
                 if let selected {
                     Section {
@@ -54,10 +54,10 @@ struct WorkspaceGitMetadataSettingsView: View {
                         if affectedCount > 0 {
                             LabeledContent("Sessions to update", value: affectedCount.formatted())
                             Text("""
-                            Updating sessions recreates their synchronization history. Resolve any pending conflicts first.
+                            Updating sessions recreates synchronization history. Resolve pending conflicts first.
                             """)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                         } else {
                             Text("Existing sessions match this setting.")
                                 .font(.callout)
@@ -76,7 +76,7 @@ struct WorkspaceGitMetadataSettingsView: View {
                             Use Git on one machine at a time. Concurrent changes to Git metadata can cause conflicts, \
                             and synced hooks may execute code.
                             """)
-                                .font(.callout)
+                            .font(.callout)
                         } icon: {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)

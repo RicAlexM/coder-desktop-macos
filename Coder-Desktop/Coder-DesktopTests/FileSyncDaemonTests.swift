@@ -105,6 +105,7 @@ class FileSyncDaemonTests {
     func workspaceMetadataMigration() async throws {
         let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
         let workspaceID = UUID()
+        let beta = mutagenBetaDirectory
         let oldRepository = mutagenAlphaDirectory.appending(path: "existing/.git")
         try FileManager.default.createDirectory(at: oldRepository, withIntermediateDirectories: true)
         try "ref: refs/heads/main".write(to: oldRepository.appending(path: "HEAD"), atomically: true, encoding: .utf8)
@@ -118,7 +119,7 @@ class FileSyncDaemonTests {
         let original = try #require(daemon.sessionState.first)
         #expect(!original.syncsVCSMetadata)
         #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(100)) { @MainActor in
-            FileManager.default.fileExists(atPath: self.mutagenBetaDirectory.appending(path: "existing/file.txt").path())
+            FileManager.default.fileExists(atPath: beta.appending(path: "existing/file.txt").path())
         })
         #expect(!FileManager.default.fileExists(
             atPath: mutagenBetaDirectory.appending(path: "existing/.git/HEAD").path()
@@ -135,13 +136,15 @@ class FileSyncDaemonTests {
         try await daemon.resumeSessions(ids: [migrated.id])
 
         #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(100)) { @MainActor in
-            FileManager.default.fileExists(atPath: self.mutagenBetaDirectory.appending(path: "existing/.git/HEAD").path())
+            FileManager.default.fileExists(atPath: beta.appending(path: "existing/.git/HEAD").path())
         })
         let newRepository = mutagenAlphaDirectory.appending(path: "new/.git")
         try FileManager.default.createDirectory(at: newRepository, withIntermediateDirectories: true)
-        try "ref: refs/heads/main".write(to: newRepository.appending(path: "HEAD"), atomically: true, encoding: .utf8)
+        try "ref: refs/heads/main".write(
+            to: newRepository.appending(path: "HEAD"), atomically: true, encoding: .utf8
+        )
         #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(100)) { @MainActor in
-            FileManager.default.fileExists(atPath: self.mutagenBetaDirectory.appending(path: "new/.git/HEAD").path())
+            FileManager.default.fileExists(atPath: beta.appending(path: "new/.git/HEAD").path())
         })
 
         try await daemon.pauseSessions(ids: [migrated.id])

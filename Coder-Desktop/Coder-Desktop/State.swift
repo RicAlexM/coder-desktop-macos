@@ -132,7 +132,8 @@ class AppState: ObservableObject {
             : false
         keychain = Keychain(service: Bundle.main.bundleIdentifier!)
         _gitMetadataWorkspaceIDs = Published(initialValue: persistent ? Set(
-            (UserDefaults.standard.stringArray(forKey: Keys.gitMetadataWorkspaces) ?? []).compactMap(UUID.init(uuidString:))
+            (UserDefaults.standard.stringArray(forKey: Keys.gitMetadataWorkspaces) ?? [])
+                .compactMap(UUID.init(uuidString:))
         ) : [])
         _hasSession = Published(initialValue: persistent ? UserDefaults.standard.bool(forKey: Keys.hasSession) : false)
         _baseAccessURL = Published(
