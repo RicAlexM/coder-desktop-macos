@@ -1,0 +1,133 @@
+name: Additional security scans
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: additional-security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trivy:
+    name: Trivy filesystem scan
+    if: github.repository == 'RicAlexM/coder-desktop-macos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan dependencies, secrets and configuration
+        id: trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          scan-type: fs
+          scan-ref: '.'
+          scanners: vuln,secret,misconfig
+          format: sarif
+          output: ${{ runner.temp }}/trivy-results.sarif
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: false
+          exit-code: '1'
+          cache: false
+          hide-progress: true
+          timeout: 10m
+
+      - name: Upload Trivy results
+        if: ${{ !cancelled() && steps.trivy.outcome != 'skipped' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-results.sarif
+          category: trivy-filesystem
+
+  gitleaks:
+    name: Gitleaks secret history scan
+    if: github.repository == 'RicAlexM/coder-desktop-macos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install checksum-verified Gitleaks and scan all refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          scanner_dir=$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXX")
+          curl --fail --silent --show-error --location \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$scanner_dir/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $scanner_dir/gitleaks.tar.gz" \
+            | sha256sum --check
+          tar -xzf "$scanner_dir/gitleaks.tar.gz" -C "$scanner_dir" gitleaks
+          # Keep findings redacted in public workflow logs and avoid publishing secret-containing artifacts.
+          "$scanner_dir/gitleaks" git --redact=100 --no-banner --log-level warn --log-opts='--all' .
+
+  osv:
+    name: OSV dependency scan
+    if: github.repository == 'RicAlexM/coder-desktop-macos'
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    with:
+      scan-args: |-
+        --recursive
+        ./
+      upload-sarif: true
+      fail-on-vuln: true
+
+  semgrep:
+    name: Semgrep community source scan
+    if: github.repository == 'RicAlexM/coder-desktop-macos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan Swift and CI with community rules
+        id: semgrep
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/semgrep-report"
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --volume "$RUNNER_TEMP/semgrep-report:/reports" \
+            --workdir /src \
+            semgrep/semgrep@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402 \
+            semgrep scan --metrics=off --config=p/swift --config=p/ci --sarif --output=/reports/semgrep.sarif --error .
+
+      - name: Upload Semgrep results
+        if: ${{ !cancelled() && steps.semgrep.outcome != 'skipped' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/semgrep-report/semgrep.sarif
+          category: semgrep-community
