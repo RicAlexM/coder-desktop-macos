@@ -33,7 +33,7 @@ jobs:
       matrix:
         include:
           - language: swift
-            runner: macos-15
+            runner: macos-26
             build-mode: manual
           - language: actions
             runner: ubuntu-latest
@@ -50,7 +50,7 @@ jobs:
         if: matrix.language == 'swift'
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
-          xcode-version: '26.3.0'
+          xcode-version: '26.4.1'
 
       - name: Setup mise
         if: matrix.language == 'swift'
@@ -75,6 +75,7 @@ jobs:
           xcodebuild -resolvePackageDependencies \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
             -scheme 'Coder Desktop' \
+            -derivedDataPath "$RUNNER_TEMP/codeql-deriveddata" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/swift-packages" \
             -disableAutomaticPackageResolution \
             -scmProvider system -packageAuthorizationProvider netrc
