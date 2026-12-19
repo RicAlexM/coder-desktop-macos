@@ -68,3 +68,30 @@ jobs:
           fi
 
           echo "Merged upstream \`$upstream_commit\` into fork main (\`$fork_commit\`)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Mirror upstream release tags in fork history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Fetch into separate refs so existing fork tags can never be overwritten.
+          git fetch --no-tags https://github.com/coder/coder-desktop-macos.git 'refs/tags/v*:refs/upstream-release-tags/v*'
+          refspecs=()
+          while IFS= read -r ref; do
+            tag=${ref##*/}
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+            git merge-base --is-ancestor "$ref^{commit}" HEAD || continue
+            if git show-ref --verify --quiet "refs/tags/$tag"; then
+              if [[ "$(git rev-parse "$ref")" != "$(git rev-parse "refs/tags/$tag")" ]]; then
+                echo "::error::Fork tag $tag differs from upstream. Review it manually."
+                exit 1
+              fi
+              continue
+            fi
+            refspecs+=("$ref:refs/tags/$tag")
+          done < <(git for-each-ref --format='%(refname)' refs/upstream-release-tags/)
+          if ((${#refspecs[@]})); then
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --atomic origin "${refspecs[@]}"
+          fi

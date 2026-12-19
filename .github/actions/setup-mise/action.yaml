@@ -6,7 +6,12 @@ runs:
     - name: Fetch upstream release tags for the fork
       if: github.repository == 'RicAlexM/coder-desktop-macos'
       shell: bash
-      run: git fetch --tags https://github.com/coder/coder-desktop-macos.git
+      run: |
+        # Version tags normally arrive with checkout from the fork.
+        if git describe --tags --match 'v[0-9]*' --abbrev=0 >/dev/null 2>&1; then
+          exit 0
+        fi
+        git fetch --tags https://github.com/coder/coder-desktop-macos.git
 
     - name: Setup mise
       uses: jdx/mise-action@82a612c5ab8bcda7cc5db6b7e81a8e7584c3dc6e # v5.2.3
