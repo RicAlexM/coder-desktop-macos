@@ -72,14 +72,15 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                         .toggleStyle(.switch)
                         .disabled(selectedAgent == nil)
                 } footer: {
-                    Text("Applies to all synchronized folders in this workspace, including future repositories.")
-                    if syncsVCSMetadata {
-                        Text("Concurrent Git operations can conflict. Synced hooks may execute code.")
-                    }
+                    Text("""
+                    When enabled, Git metadata sync applies to all synced folders in this workspace, \
+                    including future repositories.
+                    """)
+                    Text("While enabled, concurrent Git operations can conflict and synced hooks may execute code.")
                 }
             }
             .formStyle(.grouped)
-            .frame(minHeight: syncsVCSMetadata ? 330 : 300)
+            .frame(height: 262)
             .padding(.horizontal)
             Divider()
             HStack {
