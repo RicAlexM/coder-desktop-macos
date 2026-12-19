@@ -90,6 +90,7 @@ jobs:
           ram: ${{ matrix.language == 'swift' && '3072' || '' }}
           threads: ${{ matrix.language == 'swift' && '1' || '' }}
 
+      # The CodeQL tracer runs under Rosetta; use the generic destination and compile ARM64 explicitly.
       - name: Build Coder Desktop for Swift analysis
         if: matrix.language == 'swift'
         shell: bash
@@ -100,7 +101,7 @@ jobs:
           xcodebuild \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
             -scheme 'Coder Desktop' \
-            -configuration Debug -destination 'platform=macOS,arch=arm64' \
+            -configuration Debug -destination 'generic/platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/codeql-deriveddata" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/swift-packages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
@@ -108,7 +109,7 @@ jobs:
             -skipMacroValidation \
             -skipPackagePluginValidation \
             -jobs 1 -showBuildTimingSummary \
-            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
             build
 
