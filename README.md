@@ -82,7 +82,9 @@ and missing local folders are paused for review. Existing fork preferences take
 precedence, with selected upstream settings imported when needed. The fork's
 Apple signing team has its own protected credentials. Older fork VPN profiles
 are automatically renewed with the saved fork sign-in after the new network
-extension is approved.
+extension is approved. The installer also cleans up disconnected VPN profiles
+owned by the original upstream Coder app, so the replacement can use the
+standard **Coder** name.
 
 Older installers named `Coder-Desktop-Fork-<version>.pkg` installed a separate
 application. The replacement installer includes migration for these installs.

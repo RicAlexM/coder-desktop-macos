@@ -9,6 +9,10 @@ on:
         description: 'Publish the next revision for the current upstream release'
         type: boolean
         default: false
+      publish:
+        description: 'Publish after verification (disable to retain a signed installer for local testing)'
+        type: boolean
+        default: true
       replacement_tag:
         description: Previously published revision 1 to rebuild for an explicitly authorized replacement
         type: string
@@ -187,7 +191,7 @@ jobs:
 
   publish:
     needs: [plan, sign]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.sign.result == 'success' && needs.plan.outputs.replacement != 'true' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.sign.result == 'success' && needs.plan.outputs.replacement != 'true' && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

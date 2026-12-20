@@ -181,6 +181,18 @@ file.write_bytes(plistlib.dumps(components))
 PY
 mkdir "$temp_dir/installer-scripts"
 cp scripts/fork-release/{preinstall,postinstall} "$temp_dir/installer-scripts/"
+# Build and exercise the installer migration using the public SystemConfiguration API.
+migration_source=scripts/fork-release/vpn-profile-migration.swift
+swiftc -parse-as-library -D VPN_MIGRATION_TESTS "$migration_source" \
+    scripts/fork-release/test-vpn-profile-migration.swift -o "$temp_dir/test-vpn-profile-migration"
+"$temp_dir/test-vpn-profile-migration"
+for arch in arm64 x86_64; do
+    xcrun swiftc -parse-as-library -target "$arch-apple-macos15.0" \
+        "$migration_source" -o "$temp_dir/vpn-profile-migration-$arch"
+done
+lipo -create "$temp_dir/vpn-profile-migration-arm64" "$temp_dir/vpn-profile-migration-x86_64" \
+    -output "$temp_dir/installer-scripts/vpn-profile-migration"
+sign --identifier "$ID.vpn-profile-migration" "$temp_dir/installer-scripts/vpn-profile-migration"
 pkg="$OUT/Coder-Desktop-${RELEASE_TAG}.pkg"
 pkgbuild --root "$temp_dir/payload" --component-plist "$temp_dir/components.plist" --install-location /Applications --identifier "$ID.pkg" --version "$BUILD_VERSION" --scripts "$temp_dir/installer-scripts" "$temp_dir/unsigned.pkg"
 productsign --timestamp --sign "$installer_id" --keychain "$keychain" "$temp_dir/unsigned.pkg" "$pkg"
@@ -193,6 +205,10 @@ spctl --assess --type install --verbose=2 "$pkg"
 pkgutil --expand-full "$pkg" "$temp_dir/package-inspection"
 payload_app="$temp_dir/package-inspection/Payload/Coder Desktop.app"
 [[ -d "$payload_app" ]]
+migration_helper="$temp_dir/package-inspection/Scripts/vpn-profile-migration"
+codesign --verify --strict -R="anchor apple generic and identifier \"$ID.vpn-profile-migration\" and certificate leaf[subject.OU] = \"$TEAM\"" "$migration_helper"
+architectures=" $(lipo -archs "$migration_helper") "
+[[ "$architectures" == *" arm64 "* && "$architectures" == *" x86_64 "* ]]
 unreadable="$(find "$payload_app" \( \( -type f ! -perm -0444 \) -o \( -type d ! -perm -0555 \) \) -print -quit)"
 if [[ -n "$unreadable" ]]; then
     echo "Packaged app contains a resource unavailable to ordinary macOS users: $unreadable" >&2

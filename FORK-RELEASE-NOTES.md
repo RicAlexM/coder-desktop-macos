@@ -32,6 +32,9 @@
 - Automatically renew older fork VPN profiles after the current signed network
   extension is registered, reusing saved fork credentials and ignoring unrelated
   VPN status notifications. Normal macOS approval may still be required.
+- During replacement installation, remove obsolete disconnected VPN profiles
+  belonging to the upstream Coder app and restore the standard **Coder** VPN
+  name when it is available.
 - Store trusted workspace application-link approvals in the macOS Keychain and
   maintain official Coder CLI signature validation under the fork's own desktop
   signing identity.
