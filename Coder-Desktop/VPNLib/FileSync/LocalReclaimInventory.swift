@@ -47,9 +47,10 @@ enum LocalReclaimInventory {
 
     static func candidate(root: URL, relative: String) throws -> URL {
         let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
-        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
-              !protected(relative)
-        else { throw LocalReclaimError.unsafePath }
+        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+            throw LocalReclaimError.unsafePath
+        }
+        guard !protected(relative) else { throw LocalReclaimError.protectedPath }
         let url = root.appending(path: relative)
         try verifyParent(url)
         return url

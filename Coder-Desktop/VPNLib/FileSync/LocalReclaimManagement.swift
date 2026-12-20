@@ -34,6 +34,7 @@ public extension MutagenDaemon {
         let trashRoot = try LocalReclaimInventory.canonicalRoot(trash.path)
         try ensureTrashOutsideSyncs(trashRoot)
         var moved: [LocalReclaimReceipt.Item] = []
+        var trashManifests: [String: ReclaimManifest] = [:]
         var issue: String?
         for path in paths.sorted() {
             do {
@@ -59,7 +60,7 @@ public extension MutagenDaemon {
                 moved.append(item)
                 guard try LocalReclaimInventory.canonicalRoot(destination.deletingLastPathComponent().path).path ==
                     trashRoot.path else { throw LocalReclaimError.unsafePath }
-                try await LocalReclaimEngine.verify(
+                trashManifests[path] = try await LocalReclaimEngine.captureMoved(
                     preview, path: path, root: trashRoot, relative: item.trashURL.lastPathComponent
                 )
             } catch {
@@ -67,7 +68,8 @@ public extension MutagenDaemon {
                 break
             }
         }
-        return .init(items: moved, issue: issue, preview: preview, trashRoot: trashRoot)
+        return .init(items: moved, issue: issue, preview: preview, trashRoot: trashRoot,
+                     trashManifests: trashManifests)
     }
 
     /// Purge just the receipts the user has reviewed. Never empty the system Trash.
@@ -81,13 +83,16 @@ public extension MutagenDaemon {
         var issue: String?
         for item in receipt.items {
             do {
+                guard let manifest = receipt.trashManifests[item.path] else { throw LocalReclaimError.changed }
                 try await LocalReclaimEngine.verify(
-                    receipt.preview, path: item.path, root: receipt.trashRoot, relative: item.trashURL.lastPathComponent
+                    receipt.preview, path: item.path, root: receipt.trashRoot,
+                    relative: item.trashURL.lastPathComponent, expectedLocal: manifest
                 )
                 try await verifyReclaimSession(receipt.preview)
                 try ensureTrashOutsideSyncs(receipt.trashRoot)
                 _ = try await LocalReclaimEngine.modifyVerified(
-                    receipt.preview, path: item.path, root: receipt.trashRoot, relative: item.trashURL.lastPathComponent
+                    receipt.preview, path: item.path, root: receipt.trashRoot,
+                    relative: item.trashURL.lastPathComponent, expectedLocal: manifest
                 ) { url in
                     try FileManager.default.removeItem(at: url)
                     return nil
@@ -98,7 +103,8 @@ public extension MutagenDaemon {
                 break
             }
         }
-        return .init(items: remaining, issue: issue, preview: receipt.preview, trashRoot: receipt.trashRoot)
+        return .init(items: remaining, issue: issue, preview: receipt.preview, trashRoot: receipt.trashRoot,
+                     trashManifests: receipt.trashManifests)
     }
 
     private func verifyReclaimSession(

@@ -69,9 +69,10 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
 
     private func previewReview(_ preview: LocalReclaimPreview) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Verified files can be moved to Trash and then permanently removed to free space. " +
-                "Files with missing or different workspace copies are unavailable.")
+            Text("Only files with a verified workspace copy can be selected. " +
+                "Move them to Trash before permanently removing them.")
                 .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text("\(eligible.count) verified paths · \(formatted(selectedBytes)) selected").fontWeight(.medium)
                 Spacer()

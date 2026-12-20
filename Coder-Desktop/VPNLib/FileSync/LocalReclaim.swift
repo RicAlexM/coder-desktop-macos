@@ -56,6 +56,7 @@ public struct LocalReclaimReceipt: Sendable {
     public let issue: String?
     let preview: LocalReclaimPreview
     let trashRoot: URL
+    let trashManifests: [String: ReclaimManifest]
 }
 
 enum LocalReclaimEngine {
@@ -102,37 +103,55 @@ enum LocalReclaimEngine {
         )
     }
 
-    static func verify(
-        _ preview: LocalReclaimPreview, path: String, root: URL, relative: String
-    ) async throws {
+    private static func verifyRemote(_ preview: LocalReclaimPreview, path: String) async throws -> ReclaimManifest {
         guard let expected = preview.manifests[path], preview.items.contains(where: { $0.path == path && $0.eligible })
         else { throw LocalReclaimError.unsafePath }
         let remote = try await LocalReclaimInventory.remote(endpoint: preview.remote, paths: [path])
         guard LocalReclaimInventory.matches(expected, remote: remote[path]) else {
             throw LocalReclaimError.remoteMismatch
         }
+        return expected
+    }
+
+    static func verify(
+        _ preview: LocalReclaimPreview, path: String, root: URL, relative: String,
+        expectedLocal: ReclaimManifest? = nil
+    ) async throws {
+        let expected = try await verifyRemote(preview, path: path)
         let current = try await Task.detached(priority: .utility) {
             try LocalReclaimInventory.local(root: root, relative: relative)
         }.value
-        guard current == expected else { throw LocalReclaimError.changed }
+        guard current == (expectedLocal ?? expected) else { throw LocalReclaimError.changed }
+    }
+
+    /// Finder may change filesystem metadata as part of trashing an item. Check the entire
+    /// moved tree's content and record its new identities for the subsequent permanent removal.
+    static func captureMoved(
+        _ preview: LocalReclaimPreview, path: String, root: URL, relative: String
+    ) async throws -> ReclaimManifest {
+        let expected = try await verifyRemote(preview, path: path)
+        let current = try await Task.detached(priority: .utility) {
+            try LocalReclaimInventory.local(root: root, relative: relative)
+        }.value
+        guard current.mapValues(\.content) == expected.mapValues(\.content) else {
+            throw LocalReclaimError.changed
+        }
+        return current
     }
 
     /// Recheck immediately before changing the local filesystem. The operation is also used by disposable tests.
     static func modifyVerified(
         _ preview: LocalReclaimPreview, path: String, root: URL, relative: String,
-        operation: @Sendable @escaping (URL) throws -> URL?
+        expectedLocal: ReclaimManifest? = nil, operation: @Sendable @escaping (URL) throws -> URL?
     ) async throws -> URL? {
         try await Task.detached(priority: .utility) {
-            try verifyLocal(preview, path: path, root: root, relative: relative)
+            guard let expected = expectedLocal ?? preview.manifests[path],
+                  try LocalReclaimInventory.local(root: root, relative: relative) == expected
+            else {
+                throw LocalReclaimError.changed
+            }
             let url = try LocalReclaimInventory.candidate(root: root, relative: relative)
             return try operation(url)
         }.value
-    }
-
-    /// A second local comparison immediately precedes the filesystem operation.
-    static func verifyLocal(_ preview: LocalReclaimPreview, path: String, root: URL, relative: String) throws {
-        guard try LocalReclaimInventory.local(root: root, relative: relative) == preview.manifests[path] else {
-            throw LocalReclaimError.changed
-        }
     }
 }

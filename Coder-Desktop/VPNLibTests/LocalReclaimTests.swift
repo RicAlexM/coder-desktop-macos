@@ -4,6 +4,7 @@ import Testing
 
 struct LocalReclaimTests {
     @Test
+    // swiftlint:disable:next function_body_length
     func verifyMoveAndPurgeInDisposableDirectories() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let local = root.appending(path: "local")
@@ -39,9 +40,34 @@ struct LocalReclaimTests {
             return destination
         }
         #expect(!FileManager.default.fileExists(atPath: local.appending(path: ".cache").path))
-        try await LocalReclaimEngine.verify(preview, path: ".cache", root: trashRoot, relative: ".cache")
-        _ = try await LocalReclaimEngine.modifyVerified(
+        // Simulate Finder updating directory metadata when moving an item to Trash.
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1000)],
+            ofItemAtPath: trashRoot.appending(path: ".cache").path
+        )
+        let moved = try await LocalReclaimEngine.captureMoved(
             preview, path: ".cache", root: trashRoot, relative: ".cache"
+        )
+        #expect(moved != preview.manifests[".cache"])
+        // A later change in Trash must invalidate the receipt.
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 2000)],
+            ofItemAtPath: trashRoot.appending(path: ".cache").path
+        )
+        await #expect(throws: LocalReclaimError.self) {
+            try await LocalReclaimEngine.verify(
+                preview, path: ".cache", root: trashRoot, relative: ".cache", expectedLocal: moved
+            )
+        }
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1000)],
+            ofItemAtPath: trashRoot.appending(path: ".cache").path
+        )
+        try await LocalReclaimEngine.verify(
+            preview, path: ".cache", root: trashRoot, relative: ".cache", expectedLocal: moved
+        )
+        _ = try await LocalReclaimEngine.modifyVerified(
+            preview, path: ".cache", root: trashRoot, relative: ".cache", expectedLocal: moved
         ) { source in
             try FileManager.default.removeItem(at: source)
             return nil
