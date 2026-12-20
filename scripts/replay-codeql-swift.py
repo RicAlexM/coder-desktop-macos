@@ -90,6 +90,15 @@ def main():
             for arg in command
             if arg != "-incremental"
         ]
+        # Each frontend batch imports the SDK and dependency modules again.
+        # Keep every primary file in a single batch to avoid repeating that
+        # work during CodeQL extraction, without changing compilation mode.
+        if "-enable-batch-mode" in command:
+            if "-driver-batch-count" in command:
+                index = command.index("-driver-batch-count")
+                command[index + 1] = "1"
+            else:
+                command.extend(["-driver-batch-count", "1"])
         print(f"Tracing complete compilation of {target}", flush=True)
         started = time.monotonic()
         subprocess.run(command, cwd=cwd, check=True)

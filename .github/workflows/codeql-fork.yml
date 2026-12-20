@@ -209,9 +209,9 @@ jobs:
 
       - name: Trace first-party Swift compiler commands
         if: matrix.language == 'swift'
-        # A warm-cache trace reached the final application target in five minutes.
-        # Allow its SwiftUI-heavy sources to finish under CodeQL instrumentation.
-        timeout-minutes: 16
+        # Allow the SwiftUI application to finish under CodeQL instrumentation.
+        # The replay uses one frontend batch per module to reduce repeated SDK work.
+        timeout-minutes: 20
         run: |
           python3 scripts/replay-codeql-swift.py "$RUNNER_TEMP/codeql-native-build.log" "$GITHUB_WORKSPACE"
 
