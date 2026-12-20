@@ -192,6 +192,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: signed-fork
@@ -210,8 +214,12 @@ jobs:
           if existing="$(gh release view "$TAG" --json isDraft,targetCommitish 2>/dev/null)"; then
             jq -e --arg commit "$COMMIT" '.isDraft and .targetCommitish == $commit' <<< "$existing"
           else
+            {
+              printf 'Based on [upstream %s](https://github.com/coder/coder-desktop-macos/releases/tag/%s).\n\n' "$PARENT" "$PARENT"
+              cat FORK-RELEASE-NOTES.md
+            } > "$RUNNER_TEMP/release-notes.md"
             gh release create "$TAG" --draft --target "$COMMIT" --title "$TAG" \
-              --notes "Fork revision based on upstream $PARENT. Apple Developer ID signed and notarized. Includes the fork's Git metadata sync, exclusion presets, and local space reclamation."
+              --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
           # Upload only to a draft, and never replace an already uploaded asset.
           for asset in signed/*.pkg signed/appcast.xml signed/SHA256SUMS.txt; do

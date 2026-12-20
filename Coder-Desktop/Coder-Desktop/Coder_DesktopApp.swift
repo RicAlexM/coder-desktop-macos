@@ -71,6 +71,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         AppDelegate.registerNotificationCategories()
         vpn = CoderVPNService()
         autoUpdater = UpdaterService()
+        AppState.migrateOriginalPreferencesIfNeeded()
         let state = AppState(onChange: vpn.configureTunnelProviderProtocol)
         vpn.onStart = {
             // We don't need this to have finished before the VPN actually starts

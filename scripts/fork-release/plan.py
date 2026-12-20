@@ -100,6 +100,14 @@ def choose_replacement(upstream, fork, tag):
     return parent, 1, tag
 
 
+def verify_release_target(fork, tags, tag, commit, replacement):
+    draft = next((release for release in fork if release["tag_name"] == tag and release["draft"]), None)
+    if draft and draft["target_commitish"] != commit:
+        raise ValueError(f"Draft {tag} targets a different commit; resolve the draft manually")
+    if not replacement and tag in tags and command("git", "rev-parse", f"{tag}^{{commit}}") != commit:
+        raise ValueError(f"Existing tag {tag} targets a different commit")
+
+
 def main():
     fork = releases(FORK)
     tags = set(command("git", "tag", "--list").splitlines())
@@ -127,11 +135,7 @@ def main():
         return
     if parent in tags and command("git", "rev-parse", f"{parent}^{{commit}}") != upstream_commit:
         raise ValueError(f"Fork's upstream tag {parent} differs from upstream")
-    draft = next((release for release in fork if release["tag_name"] == tag and release["draft"]), None)
-    if draft and draft["target_commitish"] != commit:
-        raise ValueError(f"Draft {tag} targets a different commit; resolve the draft manually")
-    if not replacement and tag in tags and command("git", "rev-parse", f"{tag}^{{commit}}") != commit:
-        raise ValueError(f"Existing tag {tag} targets a different commit")
+    verify_release_target(fork, tags, tag, commit, replacement)
     published_parents = [parent]
     for release in fork:
         match = REVISION.fullmatch(release["tag_name"])

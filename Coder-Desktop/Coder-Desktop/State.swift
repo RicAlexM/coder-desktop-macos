@@ -130,9 +130,6 @@ class AppState: ObservableObject {
     {
         self.persistent = persistent
         self.onChange = onChange
-        if persistent, Bundle.main.object(forInfoDictionaryKey: "MigrateLegacyForkSyncState") as? Bool == true {
-            Self.migrateOriginalPreferences()
-        }
         dangerousDisableCoderSignatureValidation = persistent
             ? UserDefaults.standard.bool(forKey: Keys.dangerousDisableCoderSignatureValidation)
             : false
@@ -180,7 +177,8 @@ class AppState: ObservableObject {
     /// Preserve existing fork choices and use the original app's preferences
     /// when a replacement has never been configured. Login credentials and
     /// trusted application links remain in their respective protected Keychains.
-    private static func migrateOriginalPreferences() {
+    static func migrateOriginalPreferencesIfNeeded() {
+        guard Bundle.main.object(forInfoDictionaryKey: "MigrateLegacyForkSyncState") as? Bool == true else { return }
         let defaults = UserDefaults.standard
         let marker = "MigratedOriginalCoderDesktopPreferences"
         guard !defaults.bool(forKey: marker) else { return }

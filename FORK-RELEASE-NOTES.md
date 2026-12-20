@@ -1,0 +1,62 @@
+## Fork features
+
+- **Git metadata synchronization per folder.** Opt in from the normal File Sync
+  folder editor to synchronize Git history, refs, objects and other `.git` metadata
+  for repositories inside that folder, including repositories created later.
+- **Git metadata conflict review.** Compare divergent repositories before
+  enabling synchronization. Keep the chosen metadata and retain the other
+  copy in a private backup, or continue with Mutagen conflict reporting.
+- **Configurable exclusions.** Global defaults, per-workspace policies, selectable
+  presets and custom patterns for editor caches, development dependencies,
+  runtime state and AI tooling. Covered presets are visible and redundant
+  effective rules are optimized.
+- **Workspace-home hidden-state preset.** Opt in to exclude dot-prefixed home
+  entries while leaving nested repository configuration eligible and respecting
+  the folder's Git metadata setting.
+- **Exclusion preview and migration.** Inspect matching local paths and estimated
+  storage before applying rules. Existing sessions retain their behavior until
+  explicitly migrated. Migrated sessions are paused for review.
+- **Reclaim Local Space.** Preview excluded local paths with a verified matching
+  workspace copy, then confirm moving selected paths to Trash. A second
+  confirmation and verification are required for permanent local removal.
+
+## Fixes and safety improvements
+
+- Preserve existing synchronization configuration, including Git metadata and
+  exclusion rules, while migrating sessions. Reject overlapping roots and
+  unsafe or ambiguous migrations.
+- Retain local and remote files when exclusion policies change. Local cleanup
+  requires verified remote copies and leaves the remote workspace intact.
+- Make folder editing and exclusion policy review part of the native File Sync
+  window, with stable helper text and a compact layout.
+- Store trusted workspace application-link approvals in the macOS Keychain and
+  maintain official Coder CLI signature validation under the fork's own desktop
+  signing identity.
+- Build and verify the native application, run Swift and Actions CodeQL,
+  SonarQube, Trivy, Gitleaks, OSV and Semgrep security checks, and require successful
+  checks against the release source commit before signing and publication.
+- Provide an Apple Developer ID signed and notarized universal installer and
+  fork-owned signed Sparkle updates.
+
+## Installation and migration
+
+Requires macOS 15 or later. Download the universal `.pkg` installer and verify
+it using the included `SHA256SUMS.txt`. Quit current Coder Desktop installations
+and wait for File Sync to stop before installing.
+
+The replacement installer installs as **Coder Desktop** at
+`/Applications/Coder Desktop.app`. It retains app backups and preserves the
+existing upstream Mutagen state while importing any saved sessions from older
+fork installations. Imported sessions with overlapping roots or missing local
+folders pause for review. Existing fork preferences are retained and selected
+upstream preferences are imported where needed. Because the fork has its own
+Apple signing identity, macOS may prompt for VPN approval or require signing
+in again.
+
+Git metadata synchronization is optional. Concurrent Git operations can
+conflict, and synced hooks may execute code. Review exclusion previews before
+migrating sessions or reclaiming disk space.
+
+See the [README](https://github.com/RicAlexM/coder-desktop-macos#readme) for
+usage details and the [upstream documentation](https://coder.com/docs/user-guides/desktop)
+for the original Coder Desktop features.

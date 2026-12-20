@@ -372,6 +372,19 @@ class ReleaseReplacementTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "published revision"):
                 plan.choose_replacement(parents, releases, "v0.8.6-rev.1")
 
+    def test_replacement_preserves_existing_tag_until_publication(self):
+        tag = "v0.8.6-rev.1"
+        current = "a" * 40
+        previous = "b" * 40
+        with patch.object(plan, "command", return_value=previous) as command:
+            plan.verify_release_target([], {tag}, tag, current, True)
+            command.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "targets a different commit"):
+                plan.verify_release_target([], {tag}, tag, current, False)
+        draft = {"tag_name": tag, "draft": True, "target_commitish": previous}
+        with self.assertRaisesRegex(ValueError, "Draft"):
+            plan.verify_release_target([draft], set(), tag, current, True)
+
 
 def load_tests(loader, tests, pattern):
     tests.addTests(loader.loadTestsFromModule(test_plan))

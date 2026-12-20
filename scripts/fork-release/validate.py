@@ -50,6 +50,16 @@ def dispatch_missing(workflow, commit):
     print(f"Started {workflow} for {commit}", flush=True)
 
 
+def workflow_passed(workflow, commit, dispatched):
+    run = latest_run(workflow, commit)
+    if run is not None:
+        return check_run(workflow, run)
+    if workflow not in dispatched:
+        dispatch_missing(workflow, commit)
+        dispatched.add(workflow)
+    return False
+
+
 def validate(commit):
     if not re.fullmatch(r"[a-f0-9]{40}", commit):
         raise ValueError("Invalid release commit")
@@ -57,19 +67,15 @@ def validate(commit):
     dispatched = set()
     deadline = time.monotonic() + 3600
     while pending:
-        for workflow in sorted(pending):
-            run = latest_run(workflow, commit)
-            if run is None:
-                if workflow not in dispatched:
-                    dispatch_missing(workflow, commit)
-                    dispatched.add(workflow)
-                continue
-            if check_run(workflow, run):
-                pending.remove(workflow)
-        if pending:
-            if time.monotonic() >= deadline:
-                raise TimeoutError(f"Validation is still pending: {sorted(pending)}")
-            time.sleep(20)
+        pending = {
+            workflow for workflow in sorted(pending)
+            if not workflow_passed(workflow, commit, dispatched)
+        }
+        if not pending:
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Validation is still pending: {sorted(pending)}")
+        time.sleep(20)
 
 
 if __name__ == "__main__":
