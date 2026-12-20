@@ -38,7 +38,6 @@
         func updateSessionMetadata(
             id: String,
             syncsVCSMetadata: Bool,
-            workspaceID: UUID,
             promptCallback _: (@MainActor (String) -> Void)?
         ) async throws(DaemonError) {
             guard let index = sessionState.firstIndex(where: { $0.id == id }) else { return }
@@ -48,8 +47,7 @@
                 request: .init(
                     alpha: .init(path: session.alphaPath, protocolKind: .local),
                     beta: .init(path: session.betaPath, protocolKind: .ssh(host: session.agentHost)),
-                    syncsVCSMetadata: syncsVCSMetadata,
-                    workspaceID: workspaceID
+                    syncsVCSMetadata: syncsVCSMetadata
                 ),
                 sizeBytes: session.localSize.sizeBytes,
                 paused: session.status.isResumable

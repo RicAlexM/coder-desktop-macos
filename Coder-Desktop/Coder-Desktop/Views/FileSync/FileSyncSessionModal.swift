@@ -5,7 +5,6 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     var existingSession: FileSyncSession?
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var vpn: VPN
-    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var fileSync: FS
 
     @State private var localPath: String = ""
@@ -73,7 +72,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                         .disabled(selectedAgent == nil)
                 } footer: {
                     Text("""
-                    When enabled, Git metadata sync applies to all synced folders in this workspace, \
+                    When enabled, Git metadata is synchronized for all repositories within this folder, \
                     including future repositories.
                     """)
                     Text("While enabled, concurrent Git operations can conflict and synced hooks may execute code.")
@@ -105,13 +104,12 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                     agent.hosts.contains { $0.caseInsensitiveCompare(existingSession.agentHost) == .orderedSame }
                 }?.primaryHost
                 remotePath = existingSession.betaPath
+                syncsVCSMetadata = existingSession.syncsVCSMetadata
             } else {
                 // Set the picker to the first agent by default
                 remoteHostname = agents.first?.primaryHost
             }
-            loadWorkspaceMetadataPreference()
         }
-        .onChange(of: selectedAgent?.wsID) { _, _ in loadWorkspaceMetadataPreference() }
         .disabled(loading)
         .alert("Error", isPresented: Binding(
             get: { createError != nil },
@@ -121,43 +119,6 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
         }.sheet(isPresented: $pickingRemote) {
             FilePicker(host: remoteHostname!, outputAbsPath: $remotePath)
                 .frame(width: 300, height: 400)
-        }
-    }
-
-    private func loadWorkspaceMetadataPreference() {
-        syncsVCSMetadata = selectedAgent.map { appState.gitMetadataWorkspaceIDs.contains($0.wsID) } ?? false
-    }
-
-    private func sessionsForWorkspace(_ workspaceID: UUID) -> [FileSyncSession] {
-        let hosts = Set(vpn.menuState.agents.values.filter { $0.wsID == workspaceID }
-            .flatMap(\.hosts).map { $0.lowercased() })
-        let sessions = fileSync.sessionState.filter { session in
-            if let id = session.workspaceID { return id == workspaceID }
-            return hosts.contains(session.agentHost.lowercased())
-        }
-        let ids = Set(sessions.map(\.id))
-        // A replacement whose original still exists is an unfinished migration of that session.
-        return sessions.filter { session in
-            session.replacesSessionID.map { !ids.contains($0) } ?? true
-        }
-    }
-
-    private func applyWorkspaceMetadata(workspaceID: UUID, excludingSessionID: String?) async throws(DaemonError) {
-        if syncsVCSMetadata {
-            appState.gitMetadataWorkspaceIDs.insert(workspaceID)
-        } else {
-            appState.gitMetadataWorkspaceIDs.remove(workspaceID)
-        }
-        let sessions = sessionsForWorkspace(workspaceID).filter {
-            $0.id != excludingSessionID && $0.syncsVCSMetadata != syncsVCSMetadata
-        }
-        for session in sessions {
-            try await fileSync.updateSessionMetadata(
-                id: session.id,
-                syncsVCSMetadata: syncsVCSMetadata,
-                workspaceID: workspaceID,
-                promptCallback: { lastPromptMessage = $0 }
-            )
         }
     }
 
@@ -177,12 +138,13 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
         }
 
         do throws(DaemonError) {
-            if endpointsAreUnchanged(for: agent) {
-                // Metadata-only changes should preserve the existing endpoints and use session migration.
-                try await applyWorkspaceMetadata(workspaceID: agent.wsID, excludingSessionID: nil)
+            if let existingSession, endpointsAreUnchanged(for: agent) {
+                try await fileSync.updateSessionMetadata(
+                    id: existingSession.id,
+                    syncsVCSMetadata: syncsVCSMetadata,
+                    promptCallback: { lastPromptMessage = $0 }
+                )
             } else {
-                // An edited folder will be recreated with the new settings, so migrate only its other sessions.
-                try await applyWorkspaceMetadata(workspaceID: agent.wsID, excludingSessionID: existingSession?.id)
                 if let existingSession, fileSync.sessionState.contains(where: { $0.id == existingSession.id }) {
                     try await fileSync.deleteSessions(ids: [existingSession.id])
                 }
@@ -190,8 +152,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                     arg: .init(
                         alpha: .init(path: localPath, protocolKind: .local),
                         beta: .init(path: remotePath, protocolKind: .ssh(host: remoteHostname)),
-                        syncsVCSMetadata: syncsVCSMetadata,
-                        workspaceID: agent.wsID
+                        syncsVCSMetadata: syncsVCSMetadata
                     ),
                     promptCallback: { lastPromptMessage = $0 }
                 )

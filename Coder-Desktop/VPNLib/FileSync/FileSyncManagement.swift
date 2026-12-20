@@ -39,9 +39,6 @@ public extension MutagenDaemon {
             }
             $0.configurationAlpha = Synchronization_Configuration()
             $0.configurationBeta = Synchronization_Configuration()
-            if let workspaceID = arg.workspaceID {
-                $0.labels[FileSyncSession.workspaceLabel] = workspaceID.uuidString
-            }
         }
         _ = try await createSession(specification: specification, promptCallback: promptCallback)
         await refreshSessions()
@@ -68,7 +65,6 @@ public extension MutagenDaemon {
     func updateSessionMetadata(
         id: String,
         syncsVCSMetadata: Bool,
-        workspaceID: UUID,
         promptCallback: (@MainActor (String) -> Void)? = nil
     ) async throws(DaemonError) {
         await refreshSessions()
@@ -97,7 +93,6 @@ public extension MutagenDaemon {
             try await createMetadataReplacement(
                 original: original,
                 syncsVCSMetadata: syncsVCSMetadata,
-                workspaceID: workspaceID,
                 shouldResume: shouldResume,
                 promptCallback: promptCallback
             )
@@ -135,7 +130,6 @@ public extension MutagenDaemon {
     private func createMetadataReplacement(
         original: FileSyncSession,
         syncsVCSMetadata: Bool,
-        workspaceID: UUID,
         shouldResume: Bool,
         promptCallback: (@MainActor (String) -> Void)?
     ) async throws(DaemonError) -> String {
@@ -150,7 +144,6 @@ public extension MutagenDaemon {
             $0.configurationBeta = original.rawSession.configurationBeta
             $0.name = original.rawSession.name
             $0.labels = original.rawSession.labels
-            $0.labels[FileSyncSession.workspaceLabel] = workspaceID.uuidString
             $0.labels[FileSyncSession.replacesSessionLabel] = original.id
             $0.labels[FileSyncSession.resumeReplacementLabel] = shouldResume ? "true" : "false"
             $0.paused = true
@@ -271,13 +264,11 @@ public struct CreateSyncSessionRequest {
     public let alpha: Endpoint
     public let beta: Endpoint
     public let syncsVCSMetadata: Bool
-    public let workspaceID: UUID?
 
-    public init(alpha: Endpoint, beta: Endpoint, syncsVCSMetadata: Bool = false, workspaceID: UUID? = nil) {
+    public init(alpha: Endpoint, beta: Endpoint, syncsVCSMetadata: Bool = false) {
         self.alpha = alpha
         self.beta = beta
         self.syncsVCSMetadata = syncsVCSMetadata
-        self.workspaceID = workspaceID
     }
 }
 

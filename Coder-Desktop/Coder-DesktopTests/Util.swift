@@ -58,7 +58,6 @@ class MockFileSyncDaemon: FileSyncDaemon {
     func updateSessionMetadata(
         id _: String,
         syncsVCSMetadata _: Bool,
-        workspaceID _: UUID,
         promptCallback _: (@MainActor (String) -> Void)?
     ) async throws(DaemonError) {}
 

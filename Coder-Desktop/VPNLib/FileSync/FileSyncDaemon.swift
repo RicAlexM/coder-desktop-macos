@@ -22,7 +22,6 @@ public protocol FileSyncDaemon: ObservableObject {
     func updateSessionMetadata(
         id: String,
         syncsVCSMetadata: Bool,
-        workspaceID: UUID,
         promptCallback: (@MainActor (String) -> Void)?
     ) async throws(DaemonError)
     func deleteSessions(ids: [String]) async throws(DaemonError)

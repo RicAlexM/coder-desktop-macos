@@ -7,11 +7,9 @@ public struct FileSyncSession: Identifiable {
     public let alphaPath: String
     public let name: String
     public let syncsVCSMetadata: Bool
-    public let workspaceID: UUID?
-    public let replacesSessionID: String?
+    let replacesSessionID: String?
 
     let rawSession: Synchronization_Session
-    static let workspaceLabel = "coder-workspace-id"
     static let replacesSessionLabel = "coder-replaces-session"
     static let resumeReplacementLabel = "coder-resume-replacement"
 
@@ -29,7 +27,6 @@ public struct FileSyncSession: Identifiable {
         name = state.session.name
         rawSession = state.session
         syncsVCSMetadata = state.session.configuration.ignoreVcsmode != .ignore
-        workspaceID = state.session.labels[Self.workspaceLabel].flatMap(UUID.init(uuidString:))
         replacesSessionID = state.session.labels[Self.replacesSessionLabel]
 
         // If the protocol isn't what we expect for alpha or beta, show unknown
@@ -96,9 +93,6 @@ public struct FileSyncSession: Identifiable {
                     $0.alpha = request.alpha.mutagenURL
                     $0.beta = request.beta.mutagenURL
                     $0.configuration.ignoreVcsmode = request.syncsVCSMetadata ? .propagate : .ignore
-                    if let workspaceID = request.workspaceID {
-                        $0.labels[Self.workspaceLabel] = workspaceID.uuidString
-                    }
                     $0.paused = paused
                 }
                 $0.alphaState.totalFileSize = sizeBytes

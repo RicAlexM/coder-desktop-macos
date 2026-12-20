@@ -4,7 +4,6 @@
 
     /// The production app's File Sync window, with ephemeral workspace data and no network extension or daemon.
     struct WorkspaceSyncReview: App {
-        @StateObject private var state = AppState(persistent: false)
         @StateObject private var vpn: PreviewVPN
         @StateObject private var fileSync: PreviewFileSync
 
@@ -30,8 +29,7 @@
                     reviewID: UUID().uuidString,
                     request: .init(
                         alpha: .init(path: "~/Remote Projects/\(agent.wsName)", protocolKind: .local),
-                        beta: .init(path: "/home/coder", protocolKind: .ssh(host: agent.primaryHost)),
-                        workspaceID: agent.wsID
+                        beta: .init(path: "/home/coder", protocolKind: .ssh(host: agent.primaryHost))
                     ),
                     sizeBytes: 28_000_000
                 )
@@ -41,7 +39,6 @@
         var body: some Scene {
             Window("Coder File Sync", id: Windows.fileSync.rawValue) {
                 FileSyncConfig<PreviewVPN, PreviewFileSync>()
-                    .environmentObject(state)
                     .environmentObject(vpn)
                     .environmentObject(fileSync)
                     .showDockIconWhenOpen()

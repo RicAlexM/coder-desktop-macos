@@ -102,9 +102,8 @@ class FileSyncDaemonTests {
     }
 
     @Test
-    func workspaceMetadataMigration() async throws {
+    func folderMetadataMigration() async throws {
         let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
-        let workspaceID = UUID()
         let beta = mutagenBetaDirectory
         let oldRepository = mutagenAlphaDirectory.appending(path: "existing/.git")
         try FileManager.default.createDirectory(at: oldRepository, withIntermediateDirectories: true)
@@ -126,12 +125,11 @@ class FileSyncDaemonTests {
         ))
 
         try await daemon.pauseSessions(ids: [original.id])
-        try await daemon.updateSessionMetadata(id: original.id, syncsVCSMetadata: true, workspaceID: workspaceID)
+        try await daemon.updateSessionMetadata(id: original.id, syncsVCSMetadata: true)
         let migrated = try #require(daemon.sessionState.first)
         #expect(daemon.sessionState.count == 1)
         #expect(migrated.id != original.id)
         #expect(migrated.syncsVCSMetadata)
-        #expect(migrated.workspaceID == workspaceID)
         #expect(migrated.status.isResumable)
         try await daemon.resumeSessions(ids: [migrated.id])
 
@@ -148,7 +146,7 @@ class FileSyncDaemonTests {
         })
 
         try await daemon.pauseSessions(ids: [migrated.id])
-        try await daemon.updateSessionMetadata(id: migrated.id, syncsVCSMetadata: false, workspaceID: workspaceID)
+        try await daemon.updateSessionMetadata(id: migrated.id, syncsVCSMetadata: false)
         let disabled = try #require(daemon.sessionState.first)
         #expect(!disabled.syncsVCSMetadata)
         #expect(disabled.status.isResumable)
@@ -156,6 +154,47 @@ class FileSyncDaemonTests {
             atPath: mutagenBetaDirectory.appending(path: "existing/.git/HEAD").path()
         ))
         try await daemon.deleteSessions(ids: [disabled.id])
+    }
+
+    @Test
+    func folderMetadataIsIndependent() async throws {
+        let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
+        let otherAlpha = tempDir.appending(path: "other-alpha")
+        let otherBeta = tempDir.appending(path: "other-beta")
+        for (alpha, beta) in [(mutagenAlphaDirectory, mutagenBetaDirectory), (otherAlpha, otherBeta)] {
+            try FileManager.default.createDirectory(
+                at: alpha.appending(path: ".git"), withIntermediateDirectories: true
+            )
+            try FileManager.default.createDirectory(at: beta, withIntermediateDirectories: true)
+            try "ref: refs/heads/main".write(to: alpha.appending(path: ".git/HEAD"), atomically: true, encoding: .utf8)
+            try await daemon.createSession(arg: .init(
+                alpha: .init(path: alpha.path(), protocolKind: .local),
+                beta: .init(path: beta.path(), protocolKind: .local)
+            ))
+        }
+        let firstPath = mutagenAlphaDirectory.path()
+        let first = try #require(daemon.sessionState.first { $0.alphaPath == firstPath })
+        let second = try #require(daemon.sessionState.first { $0.alphaPath == otherAlpha.path() })
+        try await daemon.pauseSessions(ids: [first.id, second.id])
+        try await daemon.updateSessionMetadata(id: first.id, syncsVCSMetadata: true)
+        let firstEnabled = try #require(daemon.sessionState.first { $0.alphaPath == firstPath })
+        #expect(firstEnabled.syncsVCSMetadata)
+        #expect(daemon.sessionState.first { $0.id == second.id }?.syncsVCSMetadata == false)
+        try await daemon.resumeSessions(ids: [firstEnabled.id, second.id])
+        #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(100)) { @MainActor in
+            FileManager.default.fileExists(atPath: self.mutagenBetaDirectory.appending(path: ".git/HEAD").path())
+        })
+        #expect(!FileManager.default.fileExists(atPath: otherBeta.appending(path: ".git/HEAD").path()))
+
+        try await daemon.pauseSessions(ids: [firstEnabled.id, second.id])
+        try await daemon.updateSessionMetadata(id: second.id, syncsVCSMetadata: true)
+        let secondEnabled = try #require(daemon.sessionState.first { $0.alphaPath == otherAlpha.path() })
+        try await daemon.updateSessionMetadata(id: firstEnabled.id, syncsVCSMetadata: false)
+        let firstDisabled = try #require(daemon.sessionState.first { $0.alphaPath == firstPath })
+        #expect(!firstDisabled.syncsVCSMetadata)
+        #expect(daemon.sessionState.first { $0.id == secondEnabled.id }?.syncsVCSMetadata == true)
+        #expect(daemon.sessionState.count == 2)
+        try await daemon.deleteSessions(ids: [firstDisabled.id, secondEnabled.id])
     }
 
     @Test
