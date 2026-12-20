@@ -37,6 +37,7 @@ struct AgentsTests {
 
     @Test
     func agentsWhenVPNOff() throws {
+        defer { state.clearSession() }
         vpn.state = .disabled
 
         #expect(throws: (any Error).self) {
@@ -45,6 +46,7 @@ struct AgentsTests {
     }
 
     @Test func noAgents() async throws {
+        defer { state.clearSession() }
         vpn.state = .connected
         vpn.menuState = .init(agents: [:])
 
@@ -57,6 +59,7 @@ struct AgentsTests {
 
     @Test
     func agentsWhenVPNOn() throws {
+        defer { state.clearSession() }
         vpn.state = .connected
         vpn.menuState = .init(agents: createMockAgents(count: Theme.defaultVisibleAgents + 2))
 
@@ -68,6 +71,7 @@ struct AgentsTests {
 
     @Test
     func showAllToggle() async throws {
+        defer { state.clearSession() }
         vpn.state = .connected
         vpn.menuState = .init(agents: createMockAgents(count: 7))
 
@@ -96,6 +100,7 @@ struct AgentsTests {
 
     @Test
     func noToggleFewAgents() throws {
+        defer { state.clearSession() }
         vpn.state = .connected
         vpn.menuState = .init(agents: createMockAgents(count: 3))
 
@@ -106,6 +111,7 @@ struct AgentsTests {
 
     @Test
     func showOfflineWorkspace() async throws {
+        defer { state.clearSession() }
         vpn.state = .connected
         vpn.menuState = .init(
             agents: createMockAgents(count: Theme.defaultVisibleAgents - 1),

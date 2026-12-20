@@ -73,6 +73,7 @@ struct VPNMenuTests {
 
     @Test
     func vPNDisabledWhileConnecting() async throws {
+        defer { state.clearSession() }
         vpn.state = .disabled
         try state.login(baseAccessURL: #require(URL(string: "https://coder.example.com")), sessionToken: "fake-token")
 
@@ -94,6 +95,7 @@ struct VPNMenuTests {
 
     @Test
     func vPNDisabledWhileDisconnecting() async throws {
+        defer { state.clearSession() }
         vpn.state = .disabled
         try state.login(baseAccessURL: #require(URL(string: "https://coder.example.com")), sessionToken: "fake-token")
 
@@ -121,6 +123,7 @@ struct VPNMenuTests {
 
     @Test
     func offWhenFailed() async throws {
+        defer { state.clearSession() }
         try state.login(baseAccessURL: #require(URL(string: "https://coder.example.com")), sessionToken: "fake-token")
 
         try await ViewHosting.host(view) {

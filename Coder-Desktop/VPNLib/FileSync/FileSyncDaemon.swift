@@ -69,6 +69,20 @@ public class MutagenDaemon: FileSyncDaemon {
 
     public func tryStart() async {
         if case .failed = state { state = .stopped }
+        if Bundle.main.object(forInfoDictionaryKey: "MigrateLegacyForkSyncState") as? Bool == true {
+            let source = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+                .first!.appending(path: "Coder Desktop Fork/Mutagen")
+            do {
+                if let result = try migrateLegacyForkState(from: source) {
+                    logger.info("Imported \(result.imported) saved syncs; \(result.pausedForReview) paused for review.")
+                    logger.info("Legacy state retained at \(result.backup.path, privacy: .public)")
+                }
+            } catch {
+                state = .failed(.sessionUpdateFailure("Could not migrate the previous fork's saved sessions: " +
+                        error.localizedDescription))
+                return
+            }
+        }
         do throws(DaemonError) {
             try await start()
         } catch {

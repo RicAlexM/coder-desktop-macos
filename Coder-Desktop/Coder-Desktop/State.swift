@@ -130,6 +130,9 @@ class AppState: ObservableObject {
     {
         self.persistent = persistent
         self.onChange = onChange
+        if persistent, Bundle.main.object(forInfoDictionaryKey: "MigrateLegacyForkSyncState") as? Bool == true {
+            Self.migrateOriginalPreferences()
+        }
         dangerousDisableCoderSignatureValidation = persistent
             ? UserDefaults.standard.bool(forKey: Keys.dangerousDisableCoderSignatureValidation)
             : false
@@ -172,6 +175,24 @@ class AppState: ObservableObject {
                 await refreshDeploymentConfig()
             }
         }
+    }
+
+    /// Preserve existing fork choices and use the original app's preferences
+    /// when a replacement has never been configured. Login credentials and
+    /// trusted application links remain in their respective protected Keychains.
+    private static func migrateOriginalPreferences() {
+        let defaults = UserDefaults.standard
+        let marker = "MigratedOriginalCoderDesktopPreferences"
+        guard !defaults.bool(forKey: marker) else { return }
+        let original = defaults.persistentDomain(forName: "com.coder.Coder-Desktop") ?? [:]
+        for key in [Keys.baseAccessURL, Keys.useLiteralHeaders, Keys.literalHeaders,
+                    Keys.stopVPNOnQuit, Keys.startVPNOnLaunch, Keys.skipHiddenIconAlert]
+        {
+            if defaults.object(forKey: key) == nil, let value = original[key] {
+                defaults.set(value, forKey: key)
+            }
+        }
+        defaults.set(true, forKey: marker)
     }
 
     func login(baseAccessURL: URL, sessionToken: String) {

@@ -39,14 +39,16 @@ for path in paths:
 old_helper = HELPER / f"{OLD_IDENTIFIER}.Helper.plist"
 new_helper = HELPER / f"{IDENTIFIER}.Helper.plist"
 old_helper.rename(new_helper)
-new_helper.write_text(new_helper.read_text().replace("/Applications/Coder Desktop.app", "/Applications/Coder Desktop Fork.app"))
 
 app_info = APP / "Info.plist"
 info = plistlib.loads(app_info.read_bytes())
-info.pop("CFBundleURLTypes", None)
+for url_type in info["CFBundleURLTypes"]:
+    if url_type["CFBundleURLName"] == OLD_IDENTIFIER:
+        url_type["CFBundleURLName"] = IDENTIFIER
 info["NetworkExtension"]["NEMachServiceName"] = info["NetworkExtension"]["NEMachServiceName"].replace(OLD_IDENTIFIER, IDENTIFIER)
 info.update({
-    "CFBundleDisplayName": "Coder Desktop Fork",
+    "CFBundleDisplayName": "Coder Desktop",
+    "MigrateLegacyForkSyncState": True,
     "ForkReleaseVersion": version,
     "SUFeedURL": "https://github.com/RicAlexM/coder-desktop-macos/releases/latest/download/appcast.xml",
     "SUPublicEDKey": public_key,
@@ -67,11 +69,6 @@ def replace(path, before, after):
 replace(Path("Coder-Desktop/VPNLib/Validate.swift"),
         f'private static let xpcPeerTeamIdentifier = "{OLD_TEAM}"',
         f'private static let xpcPeerTeamIdentifier = "{TEAM}"')
-replace(APP / "VPN/NetworkExtension.swift", 'tm.localizedDescription = "Coder"', 'tm.localizedDescription = "Coder Fork"')
-replace(APP / "Coder_DesktopApp.swift", 'title: "Coder Desktop",', 'title: "Coder Desktop Fork",')
-replace(Path("Coder-Desktop/VPNLib/FileSync/FileSyncDaemon.swift"),
-        '.appending(path: "Coder Desktop").appending(path: "Mutagen")',
-        '.appending(path: "Coder Desktop Fork").appending(path: "Mutagen")')
 replace(APP / "About.swift", 'https://github.com/coder/coder-desktop-macos',
         'https://github.com/RicAlexM/coder-desktop-macos')
 replace(APP / "About.swift", '["CFBundleShortVersionString"]', '["ForkReleaseVersion"]')

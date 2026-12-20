@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 TEAM=P5Z5G4224Y
 ID=dev.ricalexm.coderdesktop
-APP="$1/Coder Desktop Fork.app"
+APP="$1/Coder Desktop.app"
 OUT="$2"
 mkdir -p "$OUT"
 temp_dir="$(mktemp -d)"
@@ -163,7 +163,7 @@ xcrun stapler staple "$APP"
 xcrun stapler validate "$APP"
 spctl --assess --type execute --verbose=2 "$APP"
 mkdir "$temp_dir/payload"
-ditto "$APP" "$temp_dir/payload/Coder Desktop Fork.app"
+ditto "$APP" "$temp_dir/payload/Coder Desktop.app"
 pkgbuild --analyze --root "$temp_dir/payload" "$temp_dir/components.plist"
 python3 - "$temp_dir/components.plist" <<'PY'
 import plistlib, sys
@@ -171,12 +171,12 @@ from pathlib import Path
 file = Path(sys.argv[1])
 components = plistlib.loads(file.read_bytes())
 assert len(components) == 1
-components[0].update(BundleIsRelocatable=False, BundleHasStrictIdentifier=True, BundleOverwriteAction='upgrade')
+components[0].update(BundleIsRelocatable=False, BundleHasStrictIdentifier=False, BundleOverwriteAction='upgrade')
 file.write_bytes(plistlib.dumps(components))
 PY
 mkdir "$temp_dir/installer-scripts"
 cp scripts/fork-release/{preinstall,postinstall} "$temp_dir/installer-scripts/"
-pkg="$OUT/Coder-Desktop-Fork-${RELEASE_TAG}.pkg"
+pkg="$OUT/Coder-Desktop-${RELEASE_TAG}.pkg"
 pkgbuild --root "$temp_dir/payload" --component-plist "$temp_dir/components.plist" --install-location /Applications --identifier "$ID.pkg" --version "$BUILD_VERSION" --scripts "$temp_dir/installer-scripts" "$temp_dir/unsigned.pkg"
 productsign --timestamp --sign "$installer_id" --keychain "$keychain" "$temp_dir/unsigned.pkg" "$pkg"
 pkgutil --check-signature "$pkg"

@@ -9,6 +9,10 @@ on:
         description: 'Publish the next revision for the current upstream release'
         type: boolean
         default: false
+      replacement_tag:
+        description: Previously published revision 1 to rebuild for an explicitly authorized replacement
+        type: string
+        required: false
       source_run:
         description: Retained successful build run ID for a signing-only recovery
         type: string
@@ -37,6 +41,7 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       latest: ${{ steps.plan.outputs.latest }}
       recovery_run: ${{ steps.plan.outputs.recovery_run }}
+      replacement: ${{ steps.plan.outputs.replacement }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,30 +53,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_MODE: ${{ inputs.revision && 'revision' || 'automatic' }}
           RECOVERY_RUN_ID: ${{ inputs.source_run }}
+          REPLACEMENT_TAG: ${{ inputs.replacement_tag }}
         run: |
           python3 -B scripts/fork-release/test_plan.py
           python3 scripts/fork-release/plan.py
 
-  ci:
+  validate:
     needs: plan
-    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.recovery_run == ''
-    uses: ./.github/workflows/ci.yml
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
     permissions:
       contents: read
-
-  codeql:
-    needs: plan
-    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.recovery_run == ''
-    uses: ./.github/workflows/codeql-fork.yml
-    permissions:
-      contents: read
-      actions: read
-      security-events: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require all CI and security workflows for the exact release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
+        run: python3 -B scripts/fork-release/validate.py
 
   build:
     needs: plan
     if: needs.plan.outputs.release == 'true' && needs.plan.outputs.recovery_run == ''
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,8 +107,7 @@ jobs:
           ./scripts/build.sh
           mkdir -p "$RUNNER_TEMP/unsigned"
           tar -xf build/release/coder-desktop-unsigned.tar -C "$RUNNER_TEMP/unsigned"
-          mv "$RUNNER_TEMP/unsigned/Coder Desktop.app" "$RUNNER_TEMP/unsigned/Coder Desktop Fork.app"
-          tar -cf "$RUNNER_TEMP/fork-app.tar" -C "$RUNNER_TEMP/unsigned" 'Coder Desktop Fork.app'
+          tar -cf "$RUNNER_TEMP/fork-app.tar" -C "$RUNNER_TEMP/unsigned" 'Coder Desktop.app'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unsigned-fork
@@ -109,16 +116,16 @@ jobs:
           retention-days: 3
 
   sign:
-    needs: [plan, ci, codeql, build]
+    needs: [plan, validate, build]
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
-          ((needs.plan.outputs.recovery_run != '' && needs.ci.result == 'skipped' &&
-            needs.codeql.result == 'skipped' && needs.build.result == 'skipped') ||
-           (needs.ci.result == 'success' && needs.codeql.result == 'success' && needs.build.result == 'success')) }}
+          needs.validate.result == 'success' &&
+          (needs.build.result == 'success' ||
+           (needs.plan.outputs.recovery_run != '' && needs.build.result == 'skipped')) }}
     permissions:
       contents: read
       actions: read
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 75
     environment: fork-release
     steps:
@@ -144,7 +151,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/app"
           tar -xf "$RUNNER_TEMP/unsigned/fork-app.tar" -C "$RUNNER_TEMP/app"
-          app="$RUNNER_TEMP/app/Coder Desktop Fork.app"
+          app="$RUNNER_TEMP/app/Coder Desktop.app"
           for executable in \
             "$app/Contents/MacOS/Coder Desktop" \
             "$app/Contents/MacOS/dev.ricalexm.coderdesktop.Helper" \
@@ -180,7 +187,7 @@ jobs:
 
   publish:
     needs: [plan, sign]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.sign.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.sign.result == 'success' && needs.plan.outputs.replacement != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

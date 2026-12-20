@@ -23,6 +23,7 @@ RELEASE = SCRIPTS / "fork-release"
 sys.path.insert(0, str(RELEASE))
 import plan
 import test_plan
+import validate
 
 
 def load_script(filename, name):
@@ -90,13 +91,16 @@ class ConfigureTests(TemporaryTest):
         self.assertEqual(info["ForkReleaseVersion"], "0.8.6-rev.1")
         self.assertEqual(info["SUPublicEDKey"], key)
         self.assertTrue(info["SURequireSignedFeed"])
-        self.assertNotIn("CFBundleURLTypes", info)
+        self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["coder"])
+        self.assertEqual(info["CFBundleURLTypes"][0]["CFBundleURLName"], "dev.ricalexm.coderdesktop")
+        self.assertTrue(info["MigrateLegacyForkSyncState"])
+        self.assertEqual(info["CFBundleDisplayName"], "Coder Desktop")
         validator = (checkout / "Coder-Desktop/VPNLib/Validate.swift").read_text()
         self.assertIn('expectedTeamIdentifier = "4399GN35BJ"', validator)
         self.assertIn('xpcPeerTeamIdentifier = "P5Z5G4224Y"', validator)
         helper = checkout / "Coder-Desktop/Coder-DesktopHelper/dev.ricalexm.coderdesktop.Helper.plist"
         with helper.open("rb") as file:
-            self.assertIn("Coder Desktop Fork.app", plistlib.load(file)["Program"])
+            self.assertIn("Coder Desktop.app", plistlib.load(file)["Program"])
 
     def test_bad_version_and_key_are_rejected(self):
         for version, key, message in [
@@ -269,8 +273,8 @@ class ReleaseRecoveryTests(TemporaryTest):
             with self.assertRaisesRegex(ValueError, message):
                 self.recover(self.responses(), returncodes)
         responses = self.responses()
-        responses[2]["jobs"].pop()
-        with self.assertRaisesRegex(ValueError, "lacks successful checks"):
+        responses[2]["jobs"] = [job for job in responses[2]["jobs"] if job["name"] != "build"]
+        with self.assertRaisesRegex(ValueError, "lacks successful build"):
             self.recover(responses)
         responses = self.responses()
         responses[3]["artifacts"][0]["expired"] = True
@@ -288,7 +292,7 @@ class ReleaseRecoveryTests(TemporaryTest):
             plan.main()
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
         self.assertEqual(values["tag"], "v0.8.6-rev.1")
-        self.assertEqual(values["build"], "0.8.6.10001")
+        self.assertEqual(values["build"], "0.8.6.20001")
         self.assertEqual(values["commit"], self.head)
         with patch.dict(os.environ, {"RELEASE_MODE": "automatic", "GITHUB_OUTPUT": str(output), "RECOVERY_RUN_ID": ""}), \
                 patch.object(plan, "releases", side_effect=[[], upstream]), \
@@ -301,6 +305,72 @@ class ReleaseRecoveryTests(TemporaryTest):
             self.assertEqual([r["tag_name"] for r in plan.releases("test/repo")], ["v0.8.6", "v0.8.7"])
         with self.assertRaisesRegex(ValueError, "No stable upstream"):
             plan.choose([], [], set(), False)
+
+
+class ReleaseValidationTests(unittest.TestCase):
+    commit = "a" * 40
+
+    def test_latest_run_matches_exact_commit(self):
+        runs = {"workflow_runs": [{"id": 4}, {"id": 5}]}
+        with patch.object(validate, "command", return_value=json.dumps(runs)) as command:
+            self.assertEqual(validate.latest_run("ci.yml", self.commit), {"id": 5})
+            self.assertIn(f"head_sha={self.commit}", command.call_args.args[-1])
+        with patch.object(validate, "command", return_value='{"workflow_runs": []}'):
+            self.assertIsNone(validate.latest_run("ci.yml", self.commit))
+
+    def test_requires_success_of_each_job(self):
+        run = {"id": 5, "html_url": "https://example.com", "status": "in_progress"}
+        self.assertFalse(validate.check_run("ci.yml", run))
+        run.update(status="completed", conclusion="failure")
+        with self.assertRaisesRegex(ValueError, "did not pass"):
+            validate.check_run("ci.yml", run)
+        run["conclusion"] = "success"
+        jobs = [{"name": name, "conclusion": "success"} for name in validate.WORKFLOWS["ci.yml"]]
+        with patch.object(validate, "command", return_value=json.dumps({"jobs": jobs})):
+            self.assertTrue(validate.check_run("ci.yml", run))
+        jobs[0]["conclusion"] = "skipped"
+        with patch.object(validate, "command", return_value=json.dumps({"jobs": jobs})):
+            with self.assertRaisesRegex(ValueError, "every required job"):
+                validate.check_run("ci.yml", run)
+
+    def test_missing_workflow_dispatch_requires_current_main(self):
+        with patch.object(validate, "command", side_effect=[json.dumps({"object": {"sha": self.commit}}), ""]) as command:
+            validate.dispatch_missing("ci.yml", self.commit)
+            self.assertEqual(command.call_args.args[:4], ("gh", "workflow", "run", "ci.yml"))
+        with patch.object(validate, "command", return_value=json.dumps({"object": {"sha": "b" * 40}})):
+            with self.assertRaisesRegex(ValueError, "archived release commit"):
+                validate.dispatch_missing("ci.yml", self.commit)
+
+    def test_waits_for_missing_and_running_workflows(self):
+        with patch.object(validate, "WORKFLOWS", {"ci.yml": {"test"}}), \
+                patch.object(validate, "latest_run", side_effect=[None, None, {"id": 5}, {"id": 5}]), \
+                patch.object(validate, "dispatch_missing") as dispatch, \
+                patch.object(validate, "check_run", side_effect=[False, True]), \
+                patch.object(validate.time, "sleep"):
+            validate.validate(self.commit)
+            dispatch.assert_called_once_with("ci.yml", self.commit)
+
+    def test_timeout_and_invalid_commit(self):
+        with self.assertRaisesRegex(ValueError, "Invalid release commit"):
+            validate.validate("invalid")
+        with patch.object(validate, "WORKFLOWS", {"ci.yml": {"test"}}), \
+                patch.object(validate, "latest_run", return_value={"id": 5}), \
+                patch.object(validate, "check_run", return_value=False), \
+                patch.object(validate.time, "monotonic", side_effect=[0, 3601]):
+            with self.assertRaisesRegex(TimeoutError, "still pending"):
+                validate.validate(self.commit)
+
+
+class ReleaseReplacementTests(unittest.TestCase):
+    def test_replacement_requires_existing_revision_one(self):
+        upstream = [{"tag_name": "v0.8.6", "draft": False, "prerelease": False}]
+        fork = [{"tag_name": "v0.8.6-rev.1", "draft": False}]
+        self.assertEqual(plan.choose_replacement(upstream, fork, "v0.8.6-rev.1"), ("v0.8.6", 1, "v0.8.6-rev.1"))
+        with self.assertRaisesRegex(ValueError, "revision 1"):
+            plan.choose_replacement(upstream, fork, "v0.8.6-rev.2")
+        for parents, releases in [([], fork), (upstream, [])]:
+            with self.assertRaisesRegex(ValueError, "published revision"):
+                plan.choose_replacement(parents, releases, "v0.8.6-rev.1")
 
 
 def load_tests(loader, tests, pattern):

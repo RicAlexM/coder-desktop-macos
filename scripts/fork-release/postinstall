@@ -1,10 +1,42 @@
 #!/bin/bash
 set -euo pipefail
-APP="/Applications/Coder Desktop Fork.app"
+APP="/Applications/Coder Desktop.app"
+LEGACY="/Applications/Coder Desktop Fork.app"
 HELPER="dev.ricalexm.coderdesktop.Helper"
+OFFICIAL_HELPER="com.coder.Coder-Desktop.Helper"
 PLIST="/Library/LaunchDaemons/$HELPER.plist"
-/usr/bin/codesign --verify --deep --strict "$APP"
+OFFICIAL_PLIST="/Library/LaunchDaemons/$OFFICIAL_HELPER.plist"
+BACKUPS="/Library/Application Support/Coder Desktop Install Backups"
+REQUIREMENT='anchor apple generic and identifier "dev.ricalexm.coderdesktop" and certificate leaf[subject.OU] = "P5Z5G4224Y"'
+
+/usr/bin/codesign --verify --deep --strict -R="$REQUIREMENT" "$APP"
 /usr/bin/install -o root -g wheel -m 644 "$APP/Contents/Library/LaunchDaemons/$HELPER.plist" "$PLIST"
 launchctl enable "system/$HELPER"
-launchctl bootstrap system "$PLIST"
+# A previously loaded helper can take a moment to disappear after bootout.
+for attempt in {1..5}; do
+    if launchctl print "system/$HELPER" >/dev/null 2>&1 || launchctl bootstrap system "$PLIST"; then
+        break
+    fi
+    sleep 2
+done
+launchctl print "system/$HELPER" >/dev/null
 launchctl kickstart -k "system/$HELPER"
+
+# Archive the previous fork and inactive upstream helper only after the new
+# signed application and helper have been successfully installed.
+if [[ -e "$LEGACY" || -L "$LEGACY" || -e "$OFFICIAL_PLIST" || -L "$OFFICIAL_PLIST" ]]; then
+    [[ ! -L "$BACKUPS" ]] || exit 1
+    /usr/bin/install -d -o root -g wheel -m 700 "$BACKUPS"
+    backup=$(/usr/bin/mktemp -d "$BACKUPS/legacy.XXXXXX")
+    if [[ -e "$LEGACY" || -L "$LEGACY" ]]; then
+        [[ ! -L "$LEGACY" ]]
+        /usr/bin/codesign --verify --deep --strict -R="$REQUIREMENT" "$LEGACY"
+        /bin/mv "$LEGACY" "$backup/"
+    fi
+    if [[ -e "$OFFICIAL_PLIST" || -L "$OFFICIAL_PLIST" ]]; then
+        [[ ! -L "$OFFICIAL_PLIST" ]]
+        [[ "$(/usr/libexec/PlistBuddy -c 'Print :Label' "$OFFICIAL_PLIST")" == "$OFFICIAL_HELPER" ]]
+        [[ "$(/usr/libexec/PlistBuddy -c 'Print :Program' "$OFFICIAL_PLIST")" == "$APP/Contents/MacOS/$OFFICIAL_HELPER" ]]
+        /bin/mv "$OFFICIAL_PLIST" "$backup/"
+    fi
+fi

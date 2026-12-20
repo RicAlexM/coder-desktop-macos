@@ -38,7 +38,8 @@ struct LoginTests {
             try await sut.inspection.inspect { view in
                 try view.find(ViewType.TextField.self).setInput("http://")
                 try view.find(button: "Next").tap()
-                #expect(throws: Never.self) { try view.find(ViewType.Alert.self) }
+                let alert = try view.find(ViewType.Alert.self)
+                try alert.dismiss()
             }
         }
     }
@@ -91,7 +92,8 @@ struct LoginTests {
                 #expect(throws: Never.self) { try view.find(text: "Session Token") }
                 try view.find(ViewType.SecureField.self).setInput("invalid-token")
                 try await view.actualView().submit()
-                #expect(throws: Never.self) { try view.find(ViewType.Alert.self) }
+                let alert = try view.find(ViewType.Alert.self)
+                try alert.dismiss()
             }
         }
     }
@@ -121,13 +123,15 @@ struct LoginTests {
                 #expect(throws: Never.self) { try view.find(text: "Session Token") }
                 try view.find(ViewType.SecureField.self).setInput("valid-token")
                 try await view.actualView().submit()
-                #expect(throws: Never.self) { try view.find(ViewType.Alert.self) }
+                let alert = try view.find(ViewType.Alert.self)
+                try alert.dismiss()
             }
         }
     }
 
     @Test
     func successfulLogin() async throws {
+        defer { state.clearSession() }
         let url = try #require(URL(string: "https://testSuccessfulLogin.com"))
 
         let user = User(

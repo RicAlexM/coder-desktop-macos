@@ -105,10 +105,12 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
             }
         } message: {
             Text("""
-            File sync daemon failed. The daemon log file at\n\(fileSync.logFile.path)\nhas been opened.
+            \(fileSync.state.description)\n\nDaemon log: \(fileSync.logFile.path)
             """).onAppear {
                 // Opens the log file in Console
-                NSWorkspace.shared.open(fileSync.logFile)
+                if FileManager.default.fileExists(atPath: fileSync.logFile.path) {
+                    NSWorkspace.shared.open(fileSync.logFile)
+                }
             }
         }.onAppear {
             isVisible = true

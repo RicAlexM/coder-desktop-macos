@@ -21,6 +21,7 @@ struct VPNStateTests {
 
     @Test
     func disabledState() async throws {
+        defer { state.clearSession() }
         vpn.state = .disabled
 
         try await ViewHosting.host(view) {
@@ -34,6 +35,7 @@ struct VPNStateTests {
 
     @Test
     func connectingState() async throws {
+        defer { state.clearSession() }
         vpn.state = .connecting
 
         try await ViewHosting.host(view) {
@@ -45,6 +47,7 @@ struct VPNStateTests {
 
     @Test
     func disconnectingState() async throws {
+        defer { state.clearSession() }
         vpn.state = .disconnecting
 
         try await ViewHosting.host(view) {
@@ -56,6 +59,7 @@ struct VPNStateTests {
 
     @Test
     func failedState() async throws {
+        defer { state.clearSession() }
         let errMsg = "Internal error occured!"
         vpn.state = .failed(.internalError(errMsg))
 
@@ -69,6 +73,7 @@ struct VPNStateTests {
 
     @Test
     func defaultState() async throws {
+        defer { state.clearSession() }
         vpn.state = .connected
 
         try await ViewHosting.host(view.environmentObject(vpn)) {

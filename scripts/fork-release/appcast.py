@@ -16,9 +16,9 @@ if len(base64.b64decode(signature, validate=True)) != 64:
     raise ValueError("Invalid Sparkle signature")
 rss = ET.Element("rss", version="2.0")
 channel = ET.SubElement(rss, "channel")
-ET.SubElement(channel, "title").text = "Coder Desktop Fork"
+ET.SubElement(channel, "title").text = "Coder Desktop"
 ET.SubElement(channel, "link").text = "https://github.com/RicAlexM/coder-desktop-macos/releases"
-ET.SubElement(channel, "description").text = "Coder Desktop Fork releases"
+ET.SubElement(channel, "description").text = "Coder Desktop releases"
 item = ET.SubElement(channel, "item")
 tag = os.environ["RELEASE_TAG"]
 ET.SubElement(item, "title").text = tag

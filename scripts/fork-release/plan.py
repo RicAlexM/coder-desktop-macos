@@ -78,20 +78,37 @@ def recovery_commit(run_id, current_commit):
         raise ValueError("Application or build inputs changed; rebuild the release")
     jobs = json.loads(command("gh", "api", f"repos/{FORK}/actions/runs/{run_id}/jobs?per_page=100"))["jobs"]
     successful = {job["name"] for job in jobs if job["conclusion"] == "success"}
-    required = {"build", "ci / test", "ci / fmt", "ci / lint",
-                "codeql / Analyze (swift)", "codeql / Analyze (actions)"}
+    required = {"build"}
     if not required <= successful:
-        raise ValueError(f"Recovery run lacks successful checks: {sorted(required - successful)}")
+        raise ValueError(f"Recovery run lacks successful build: {sorted(required - successful)}")
     artifacts = json.loads(command("gh", "api", f"repos/{FORK}/actions/runs/{run_id}/artifacts"))["artifacts"]
     if len([item for item in artifacts if item["name"] == "unsigned-fork" and not item["expired"]]) != 1:
         raise ValueError("Recovery run has no unique retained unsigned archive")
     return source
 
 
+def choose_replacement(upstream, fork, tag):
+    match = REVISION.fullmatch(tag)
+    if not match or match[2] != "1":
+        raise ValueError("Only an explicitly selected revision 1 can be replaced")
+    parent = match[1]
+    eligible = any(release["tag_name"] == parent and not release["draft"] and not release["prerelease"]
+                   for release in upstream)
+    existing = any(release["tag_name"] == tag and not release["draft"] for release in fork)
+    if not eligible or not existing:
+        raise ValueError("Replacement requires a published revision and its stable upstream release")
+    return parent, 1, tag
+
+
 def main():
     fork = releases(FORK)
     tags = set(command("git", "tag", "--list").splitlines())
-    selected = choose(releases(UPSTREAM), fork, tags, os.environ["RELEASE_MODE"] == "revision")
+    upstream = releases(UPSTREAM)
+    replacement = os.environ.get("REPLACEMENT_TAG", "")
+    if replacement:
+        selected = choose_replacement(upstream, fork, replacement)
+    else:
+        selected = choose(upstream, fork, tags, os.environ["RELEASE_MODE"] == "revision")
     if selected is None:
         print("All upstream releases are covered.")
         return
@@ -113,7 +130,7 @@ def main():
     draft = next((release for release in fork if release["tag_name"] == tag and release["draft"]), None)
     if draft and draft["target_commitish"] != commit:
         raise ValueError(f"Draft {tag} targets a different commit; resolve the draft manually")
-    if tag in tags and command("git", "rev-parse", f"{tag}^{{commit}}") != commit:
+    if not replacement and tag in tags and command("git", "rev-parse", f"{tag}^{{commit}}") != commit:
         raise ValueError(f"Existing tag {tag} targets a different commit")
     published_parents = [parent]
     for release in fork:
@@ -124,8 +141,8 @@ def main():
     # Keep the internal build number above previous development builds.
     outputs = {
         "release": "true", "tag": tag, "parent": parent, "commit": commit,
-        "recovery_run": recovery_run,
-        "version": tag[1:], "build": f"{parent[1:]}.{10000 + revision}",
+        "recovery_run": recovery_run, "replacement": str(bool(replacement)).lower(),
+        "version": tag[1:], "build": f"{parent[1:]}.{20000 + revision}",
         "latest": str(parent == latest_parent).lower(),
     }
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:

@@ -1,18 +1,50 @@
 #!/bin/bash
 set -euo pipefail
-APP="/Applications/Coder Desktop Fork.app"
-IDENTIFIER="dev.ricalexm.coderdesktop"
-HELPER="$IDENTIFIER.Helper"
+APP="/Applications/Coder Desktop.app"
+LEGACY="/Applications/Coder Desktop Fork.app"
+FORK_ID="dev.ricalexm.coderdesktop"
+OFFICIAL_ID="com.coder.Coder-Desktop"
+BACKUPS="/Library/Application Support/Coder Desktop Install Backups"
 [[ "$3" == / ]] || { echo "Install on the current startup volume." >&2; exit 1; }
+
+verify_app() {
+    local app="$1" identifier="$2" team="$3"
+    [[ -d "$app" && ! -L "$app" ]] || return 1
+    /usr/bin/codesign --verify --deep --strict \
+        -R="anchor apple generic and identifier \"$identifier\" and certificate leaf[subject.OU] = \"$team\"" "$app"
+}
+verify_fork() {
+    verify_app "$1" "$FORK_ID" P5Z5G4224Y
+}
+
 if [[ -e "$APP" || -L "$APP" ]]; then
-    [[ ! -L "$APP" && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" == "$IDENTIFIER" ]] || exit 1
+    if ! verify_fork "$APP" && ! verify_app "$APP" "$OFFICIAL_ID" 4399GN35BJ; then
+        echo "The existing Coder Desktop application has an unexpected identity." >&2
+        exit 1
+    fi
 fi
-# Quit only the fork before replacing its executable. Sparkle has normally
-# already quit it; users of the standalone installer can quit it manually.
-if pgrep -f '^/Applications/Coder Desktop Fork\.app/Contents/MacOS/Coder Desktop( |$)' >/dev/null; then
-    echo "Quit Coder Desktop Fork before installing the update." >&2
+if [[ -e "$LEGACY" || -L "$LEGACY" ]]; then
+    verify_fork "$LEGACY" || { echo "Unexpected legacy Coder Desktop app identity." >&2; exit 1; }
+fi
+
+# Require the user to close both clients and their file-sync daemons.
+if pgrep -f '^/Applications/Coder Desktop( Fork)?\.app/Contents/(MacOS/Coder Desktop|Resources/mutagen-darwin-(amd64|arm64))( |$)' >/dev/null; then
+    echo "Quit both Coder Desktop installations and wait for file sync to stop before installing." >&2
     exit 1
 fi
+
+# Keep a verified copy of the existing app before modifying the installation.
+if [[ -d "$APP" ]]; then
+    [[ ! -L "$BACKUPS" ]] || exit 1
+    /usr/bin/install -d -o root -g wheel -m 700 "$BACKUPS"
+    backup=$(/usr/bin/mktemp -d "$BACKUPS/previous.XXXXXX")
+    /usr/bin/ditto "$APP" "$backup/Coder Desktop.app"
+    if ! verify_fork "$backup/Coder Desktop.app" && ! verify_app "$backup/Coder Desktop.app" "$OFFICIAL_ID" 4399GN35BJ; then
+        echo "Could not verify the previous app backup." >&2
+        exit 1
+    fi
+fi
+
 while read -r vpn_id; do
     if [[ -n "$vpn_id" ]]; then
         if [[ "$(scutil --nc status "$vpn_id" | head -1)" != Disconnected ]]; then
@@ -24,7 +56,10 @@ while read -r vpn_id; do
         done
         [[ "$(scutil --nc status "$vpn_id" | head -1)" == Disconnected ]] || exit 1
     fi
-done < <(scutil --nc list | awk '/\(dev\.ricalexm\.coderdesktop\)/ { for (i=1;i<=NF;i++) if (length($i) == 36 && $i ~ /^[0-9A-Fa-f-]+$/) print $i }')
-if launchctl print "system/$HELPER" >/dev/null 2>&1; then
-    launchctl bootout "system/$HELPER"
-fi
+done < <(scutil --nc list | awk '/\((dev\.ricalexm\.coderdesktop|com\.coder\.Coder-Desktop)\)/ {for (i=1;i<=NF;i++) if (length($i)==36 && $i ~ /^[0-9A-Fa-f-]+$/) print $i}')
+
+for helper in "$FORK_ID.Helper" "$OFFICIAL_ID.Helper"; do
+    if launchctl print "system/$helper" >/dev/null 2>&1; then
+        launchctl bootout "system/$helper"
+    fi
+done

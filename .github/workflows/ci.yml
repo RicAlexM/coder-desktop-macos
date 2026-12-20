@@ -108,7 +108,7 @@ jobs:
             -scmProvider system -packageAuthorizationProvider netrc \
             -skipMacroValidation -skipPackagePluginValidation \
             -jobs 2 -showBuildTimingSummary \
-            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO DEPLOYMENT_LOCATION=NO \
             build-for-testing
 
       - name: Run native tests
@@ -123,7 +123,7 @@ jobs:
             -disableAutomaticPackageResolution -skipPackageUpdates \
             -scmProvider system -packageAuthorizationProvider netrc \
             -parallel-testing-enabled NO \
-            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO DEPLOYMENT_LOCATION=NO \
             test-without-building
 
       # The tests need all first-party products, so prepare the reusable dependency cache after execution.
