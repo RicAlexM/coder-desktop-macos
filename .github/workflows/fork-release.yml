@@ -180,6 +180,7 @@ jobs:
 
   publish:
     needs: [plan, sign]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.sign.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
