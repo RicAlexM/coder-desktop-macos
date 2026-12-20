@@ -22,19 +22,35 @@ extension FileSyncDaemonTests {
             return session.endpointsConnected
         })
         let original = try #require(daemon.sessionState.first)
-        let preview = try await daemon.previewLocalReclaim(id: original.id)
+        let preview = try await waitForReclaimPreview(daemon, id: original.id)
         #expect(preview.items.first?.eligible == true)
         #expect(preview.blocker == nil)
         let replacement = try await daemon.prepareExclusionReplacement(
             original: original, patterns: ["/.cache", "/.other"], syncsVCSMetadata: false, promptCallback: nil
         )
-        let blocked = try await daemon.previewLocalReclaim(id: original.id)
-        #expect(blocked.blocker != nil)
+        let blocked = try await waitForReclaimPreview(daemon, id: original.id)
+        #expect(blocked.blocker?.contains("overlaps") == true)
         await #expect(throws: LocalReclaimError.self) {
             try await daemon.moveExcludedToTrash(preview: preview, paths: [".cache"])
         }
         #expect(try Data(contentsOf: local) == bytes)
         #expect(try Data(contentsOf: remote) == bytes)
         try await daemon.deleteSessions(ids: [replacement, original.id])
+    }
+
+    /// Creating the paused replacement may briefly cause the original watcher to rescan.
+    private func waitForReclaimPreview(_ daemon: MutagenDaemon, id: String) async throws -> LocalReclaimPreview {
+        let transient = "Use a connected, conflict-free session with active exclusion rules."
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while ContinuousClock.now < deadline {
+            do {
+                let preview = try await daemon.previewLocalReclaim(id: id)
+                if preview.blocker != transient { return preview }
+            } catch let LocalReclaimError.configuration(message) where message == transient {
+                // Wait for Mutagen to return to its connected watching state.
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw LocalReclaimError.configuration("The disposable sync never reached a stable reclaim preview.")
     }
 }
