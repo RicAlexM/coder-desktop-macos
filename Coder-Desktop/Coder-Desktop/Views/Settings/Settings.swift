@@ -13,6 +13,9 @@ struct SettingsView<VPN: VPNService>: View {
                 .tabItem {
                     Label("Network", systemImage: "dot.radiowaves.left.and.right")
                 }.tag(SettingsTab.network)
+            ExclusionSettingsTab<VPN>()
+                .tabItem { Label("File Sync", systemImage: "arrow.trianglehead.2.clockwise.rotate.90") }
+                .tag(SettingsTab.fileSync)
         }.frame(width: 600)
             .frame(maxHeight: 500)
             .scrollContentBackground(.hidden)
@@ -23,4 +26,5 @@ struct SettingsView<VPN: VPNService>: View {
 enum SettingsTab: Int {
     case general
     case network
+    case fileSync
 }

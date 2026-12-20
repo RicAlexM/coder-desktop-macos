@@ -51,10 +51,31 @@
                 request: .init(
                     alpha: .init(path: session.alphaPath, protocolKind: .local),
                     beta: .init(path: session.betaPath, protocolKind: .ssh(host: session.agentHost)),
-                    syncsVCSMetadata: syncsVCSMetadata
+                    syncsVCSMetadata: syncsVCSMetadata, exclusionPatterns: session.exclusionPatterns
                 ),
                 sizeBytes: session.localSize.sizeBytes,
                 paused: session.status.isResumable
+            )
+        }
+
+        func stageExclusionMigration(
+            id: String, expectedPatterns: [String], patterns: [String], syncsVCSMetadata: Bool,
+            promptCallback _: (@MainActor (String) -> Void)?
+        ) async throws(DaemonError) {
+            guard let index = sessionState.firstIndex(where: {
+                $0.id == id && $0.exclusionPatterns == expectedPatterns
+            }) else {
+                throw .sessionUpdateFailure("The session configuration changed.")
+            }
+            let session = sessionState[index]
+            sessionState[index] = .init(
+                reviewID: UUID().uuidString,
+                request: .init(
+                    alpha: .init(path: session.alphaPath, protocolKind: .local),
+                    beta: .init(path: session.betaPath, protocolKind: .ssh(host: session.agentHost)),
+                    syncsVCSMetadata: syncsVCSMetadata, exclusionPatterns: patterns
+                ),
+                sizeBytes: session.localSize.sizeBytes, paused: true
             )
         }
 

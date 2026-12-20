@@ -7,36 +7,6 @@ import Semaphore
 import Subprocess
 import SwiftUI
 
-@MainActor
-public protocol FileSyncDaemon: ObservableObject {
-    var state: DaemonState { get }
-    var sessionState: [FileSyncSession] { get }
-    var logFile: URL { get }
-    func tryStart() async
-    func stop() async
-    func refreshSessions() async
-    func createSession(
-        arg: CreateSyncSessionRequest,
-        promptCallback: (@MainActor (String) -> Void)?
-    ) async throws(DaemonError)
-    func updateSessionMetadata(
-        id: String,
-        syncsVCSMetadata: Bool,
-        promptCallback: (@MainActor (String) -> Void)?
-    ) async throws(DaemonError)
-    func inspectGitMetadata(alpha: Endpoint, beta: Endpoint) async throws -> GitMetadataPreflight
-    func deleteSessions(ids: [String]) async throws(DaemonError)
-    func pauseSessions(ids: [String]) async throws(DaemonError)
-    func resumeSessions(ids: [String]) async throws(DaemonError)
-    func resetSessions(ids: [String]) async throws(DaemonError)
-}
-
-public extension FileSyncDaemon {
-    func inspectGitMetadata(alpha: Endpoint, beta: Endpoint) async throws -> GitMetadataPreflight {
-        try await GitMetadataPreflight.inspect(alpha: alpha, beta: beta)
-    }
-}
-
 /// File Sync related code is in VPNLib to workaround a linking issue
 /// https://github.com/coder/coder-desktop-macos/issues/149
 @MainActor
@@ -57,10 +27,11 @@ public class MutagenDaemon: FileSyncDaemon {
     }
 
     @Published public var sessionState: [FileSyncSession] = []
+    var stagingExclusionMigration = false
 
     private var mutagenProcess: Subprocess?
     private let mutagenPath: URL!
-    private let mutagenDataDirectory: URL
+    let mutagenDataDirectory: URL
     private let mutagenDaemonSocket: URL
 
     public let logFile: URL

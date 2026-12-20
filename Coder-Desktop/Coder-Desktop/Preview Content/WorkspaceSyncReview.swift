@@ -4,6 +4,7 @@
 
     /// The production app's File Sync window, with ephemeral workspace data and no network extension or daemon.
     struct WorkspaceSyncReview: App {
+        @StateObject private var state = AppState(persistent: false)
         @StateObject private var vpn: PreviewVPN
         @StateObject private var fileSync: PreviewFileSync
 
@@ -39,6 +40,7 @@
         var body: some Scene {
             Window("Coder File Sync", id: Windows.fileSync.rawValue) {
                 FileSyncConfig<PreviewVPN, PreviewFileSync>()
+                    .environmentObject(state)
                     .environmentObject(vpn)
                     .environmentObject(fileSync)
                     .showDockIconWhenOpen()

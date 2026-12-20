@@ -1,0 +1,432 @@
+{
+  "version": 1,
+  "syntax": "mutagen",
+  "autoApply": false,
+  "autoCleanup": false,
+  "groups": [
+    {
+      "scope": "home",
+      "id": "editor_servers",
+      "policy": "review",
+      "note": "Remote binaries, extensions and user state. Preserve any custom extensions.",
+      "patterns": [
+        "/.vscode-server",
+        "/.vscode-insiders-server",
+        "/.vscode-server-insiders",
+        "/.vscodium-server",
+        "/.cursor-server",
+        "/.windsurf-server",
+        "/.remote-containers",
+        "/.jetbrains/RemoteDev"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "runtime",
+      "policy": "recommended",
+      "note": "Machine-specific Mutagen and workspace runtime. Never manipulate live agent files.",
+      "patterns": [
+        "/.mutagen",
+        "/.init_done",
+        "/.wget-hsts",
+        "/.lesshst",
+        "/.viminfo",
+        "/.python_history",
+        "/.node_repl_history",
+        "/.psql_history",
+        "/.mysql_history",
+        "/.sqlite_history",
+        "/.bash_history",
+        "/.zsh_history",
+        "/.local/share/fish/fish_history"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "cache",
+      "policy": "recommended",
+      "note": "Most Linux caches, including code-server. Inspect for non-rebuildable application data before any local cleanup.",
+      "patterns": [
+        "/.cache"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "npm",
+      "policy": "recommended",
+      "note": "Package cache and npx downloads. Keep .npmrc separate.",
+      "patterns": [
+        "/.npm/_cacache",
+        "/.npm/_npx",
+        "/.npm/_logs",
+        "/.npm/_update-notifier-last-checked"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "gradle",
+      "policy": "recommended",
+      "note": "Preserve user init scripts, properties and project wrapper files.",
+      "patterns": [
+        "/.gradle/caches",
+        "/.gradle/wrapper/dists",
+        "/.gradle/daemon",
+        "/.gradle/native",
+        "/.gradle/kotlin-profile",
+        "/.gradle/notifications",
+        "/.gradle/workers",
+        "/.gradle/jdks"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "sensitive",
+      "policy": "recommended",
+      "note": "Prevent future replication of credentials. Do not remove existing copies automatically. Paths can contain configuration too.",
+      "patterns": [
+        "/.ssh",
+        "/.gnupg",
+        "/.git-credentials",
+        "/.netrc",
+        "/.authinfo",
+        "/.authinfo.gpg",
+        "/.vault-token",
+        "/.aws/credentials",
+        "/.aws/sso/cache",
+        "/.aws/cli/cache",
+        "/.kube/config",
+        "/.kube/cache",
+        "/.docker/config.json",
+        "/.docker/contexts",
+        "/.config/gh/hosts.yml",
+        "/.config/glab-cli/config.yml",
+        "/.config/gcloud",
+        "/.azure",
+        "/.config/containers/auth.json",
+        "/.terraform.d/credentials.tfrc.json",
+        "/.config/terraform.d/credentials.tfrc.json",
+        "/.npmrc",
+        "/.pypirc",
+        "/.cargo/credentials.toml",
+        "/.gem/credentials",
+        "/.config/helm/registry/config.json",
+        "/.config/rclone/rclone.conf",
+        "/.codex/auth.json",
+        "/.claude/.credentials.json",
+        "/.local/share/opencode/auth.json",
+        "/.gemini/oauth_creds.json",
+        "/.password-store"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "coder",
+      "policy": "review",
+      "note": "Check for hand-edited modules and installation scripts.",
+      "patterns": [
+        "/.coder-modules",
+        "/.opencode-module",
+        "/.homebrew",
+        "/.linuxbrew",
+        "/.local/share/code-server",
+        "/.local/share/JetBrains/RemoteDev"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "infra",
+      "policy": "review",
+      "note": "Check Ansible role edits and provider overrides. Preserve configuration.",
+      "patterns": [
+        "/.ansible/tmp",
+        "/.ansible/cp",
+        "/.ansible/pc",
+        "/.ansible/collections",
+        "/.ansible/roles",
+        "/.terraform.d/plugin-cache",
+        "/.terraform.d/plugins",
+        "/.config/terraform.d/plugin-cache",
+        "/.tflint.d/plugins",
+        "/.terragrunt-cache",
+        "/.sonar/cache",
+        "/.sonarlint",
+        "/.kube/http-cache",
+        "/.minikube/cache",
+        "/.local/share/helm",
+        "/.local/share/containers/storage",
+        "/.docker/buildx"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "js",
+      "policy": "review",
+      "note": "May include local installations and custom packages.",
+      "patterns": [
+        "/.nvm",
+        "/.fnm",
+        "/.volta",
+        "/.bun/install/cache",
+        "/.local/share/pnpm/store",
+        "/.pnpm-store",
+        "/.yarn/cache",
+        "/.yarn/berry/cache",
+        "/.deno/bin",
+        "/.local/share/fnm"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "python",
+      "policy": "review",
+      "note": "Check for custom environments and offline packages.",
+      "patterns": [
+        "/.pyenv",
+        "/.virtualenvs",
+        "/.conda/pkgs",
+        "/.conda/envs",
+        "/.local/share/uv/python",
+        "/.local/share/uv/tools",
+        "/.local/share/pipx",
+        "/.local/share/virtualenv",
+        "/.local/share/pypoetry"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "jvm",
+      "policy": "review",
+      "note": "May contain unpublished artifacts and manually installed tools.",
+      "patterns": [
+        "/.m2/repository",
+        "/.ivy2/cache",
+        "/.sbt/boot",
+        "/.sbt/launchers",
+        "/.sdkman/candidates",
+        "/.sdkman/archives",
+        "/.sdkman/tmp",
+        "/.konan",
+        "/.android/cache",
+        "/.android/avd"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "compiled",
+      "policy": "review",
+      "note": "Do not exclude go/src, Cargo configuration or source checkouts.",
+      "patterns": [
+        "/go/pkg/mod",
+        "/go/pkg/sumdb",
+        "/.cargo/registry",
+        "/.cargo/git",
+        "/.rustup/toolchains",
+        "/.rustup/downloads",
+        "/.rustup/tmp",
+        "/.nuget/packages",
+        "/.dotnet/sdk",
+        "/.dotnet/shared",
+        "/.dotnet/packs",
+        "/.dotnet/tools",
+        "/.swiftpm/cache",
+        "/.konan/dependencies",
+        "/.pub-cache",
+        "/.dartServer"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "other_tools",
+      "policy": "review",
+      "note": "May contain manually installed libraries or models.",
+      "patterns": [
+        "/.rbenv/versions",
+        "/.gem/ruby",
+        "/.bundle/cache",
+        "/.composer/cache",
+        "/.local/share/gem",
+        "/.mix/archives",
+        "/.hex/packages",
+        "/.stack/programs",
+        "/.cabal/store",
+        "/.julia/artifacts",
+        "/.julia/compiled",
+        "/.ollama/models",
+        "/.local/share/Playwright"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "agent_history",
+      "policy": "review",
+      "note": "Can contain unique conversations, logs and rollout history. Keep skills, prompts and settings.",
+      "patterns": [
+        "/.codex/sessions",
+        "/.codex/archived_sessions",
+        "/.codex/log",
+        "/.codex/history.jsonl",
+        "/.codex/tmp",
+        "/.claude/projects",
+        "/.claude/debug",
+        "/.claude/history.jsonl",
+        "/.claude/file-history",
+        "/.claude/shell-snapshots",
+        "/.gemini/tmp",
+        "/.local/share/opencode/log"
+      ]
+    },
+    {
+      "scope": "tree",
+      "id": "mac_noise",
+      "policy": "recommended",
+      "note": "Finder metadata only.",
+      "patterns": [
+        ".DS_Store",
+        ".AppleDouble",
+        ".LSOverride"
+      ]
+    },
+    {
+      "scope": "tree",
+      "id": "infra_generated",
+      "policy": "review",
+      "note": "Check offline dependencies. Keep .terraform.lock.hcl and authored modules.",
+      "patterns": [
+        ".terraform",
+        ".terragrunt-cache",
+        ".terragrunt-stack",
+        ".tflint-cache"
+      ]
+    },
+    {
+      "scope": "tree",
+      "id": "python_generated",
+      "policy": "review",
+      "note": "Rebuild with the project environment manager.",
+      "patterns": [
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        ".pytype",
+        ".hypothesis",
+        ".tox",
+        ".nox",
+        ".venv",
+        ".ipynb_checkpoints",
+        "*.pyc",
+        "*.pyo"
+      ]
+    },
+    {
+      "scope": "tree",
+      "id": "web_generated",
+      "policy": "review",
+      "note": "Check editable packages, linked dependencies and deployment outputs.",
+      "patterns": [
+        "node_modules",
+        ".next",
+        ".nuxt",
+        "**/.angular/cache",
+        ".svelte-kit",
+        ".turbo",
+        ".parcel-cache",
+        ".vite",
+        ".eslintcache",
+        ".stylelintcache",
+        "*.tsbuildinfo",
+        ".nyc_output",
+        ".pnpm-store",
+        "**/.yarn/unplugged",
+        "**/.yarn/install-state.gz"
+      ]
+    },
+    {
+      "scope": "tree",
+      "id": "build_generated",
+      "policy": "review",
+      "note": "Only for relevant toolchains. Check generated files are reproducible.",
+      "patterns": [
+        ".gradle",
+        ".kotlin",
+        ".dart_tool",
+        ".build",
+        ".cxx",
+        ".zig-cache",
+        "zig-cache",
+        ".metals",
+        ".bloop",
+        ".scala-build",
+        ".elixir_ls",
+        "**/.bundle/cache",
+        ".godot",
+        ".vs",
+        ".venv-*",
+        ".venv_*",
+        "cmake-build-*",
+        "bazel-out",
+        "bazel-bin",
+        "bazel-testlogs"
+      ]
+    },
+    {
+      "scope": "tree",
+      "id": "test_outputs",
+      "policy": "review",
+      "note": "Check test fixtures and reports before opting in.",
+      "patterns": [
+        ".coverage",
+        ".coverage.*",
+        "htmlcov",
+        "playwright-report",
+        "blob-report",
+        "test-results",
+        "allure-results",
+        ".testcontainers",
+        ".phpunit.result.cache",
+        "*.profraw",
+        "*.profdata"
+      ]
+    },
+    {
+      "scope": "tree",
+      "id": "editor_noise",
+      "policy": "review",
+      "note": "Recovery files can contain unsaved edits.",
+      "patterns": [
+        "*.swp",
+        "*.swo",
+        "*~",
+        ".history",
+        "**/.idea/workspace.xml",
+        "**/.idea/shelf",
+        "*.xcuserstate",
+        "xcuserdata"
+      ]
+    },
+    {
+      "scope": "tree",
+      "id": "local_secrets_and_state",
+      "policy": "manual",
+      "note": "Sensitive or unique state. Confirm authoritative copy, backups and workflow first. Never include in cleanup.",
+      "patterns": [
+        ".env",
+        ".env.local",
+        ".env.*.local",
+        "*.tfstate",
+        "*.tfstate.*",
+        "*.tfplan",
+        "*.auto.tfvars",
+        "*.auto.tfvars.json",
+        "terraform.tfvars",
+        "terraform.tfvars.json",
+        ".vault_pass",
+        ".vault-password",
+        ".ansible-vault-password",
+        "*.p12",
+        "*.pfx",
+        "*.key"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,121 @@
+import Foundation
+import Testing
+@testable import VPNLib
+
+extension FileSyncDaemonTests {
+    @Test(arguments: [false, true])
+    // swiftlint:disable:next function_body_length
+    func exclusionMigrationPreservesBothEndpoints(syncsVCS: Bool) async throws {
+        let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
+        let alpha = mutagenAlphaDirectory
+        let beta = mutagenBetaDirectory
+        let cachePath = ".cache/sentinel"
+        let newPath = "repo/node_modules/generated"
+        let normalPath = "repo/source.txt"
+        let originalRules = ["/.cache"]
+        let newRules = originalRules + ["node_modules", "**/.idea/workspace.xml"]
+        for (root, contents) in [(alpha, "local"), (beta, "remote")] {
+            try FileManager.default.createDirectory(
+                at: root.appending(path: ".cache"), withIntermediateDirectories: true
+            )
+            try contents.write(to: root.appending(path: cachePath), atomically: true, encoding: .utf8)
+        }
+        try FileManager.default.createDirectory(
+            at: alpha.appending(path: "repo/node_modules"), withIntermediateDirectories: true
+        )
+        try "generated".write(to: alpha.appending(path: newPath), atomically: true, encoding: .utf8)
+        try "source".write(to: alpha.appending(path: normalPath), atomically: true, encoding: .utf8)
+        try await daemon.createSession(arg: .init(
+            alpha: .init(path: alpha.path(), protocolKind: .local),
+            beta: .init(path: beta.path(), protocolKind: .local),
+            syncsVCSMetadata: syncsVCS, exclusionPatterns: originalRules
+        ))
+        let original = try #require(daemon.sessionState.first)
+        #expect(original.exclusionPatterns == originalRules)
+        #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
+            await daemon.refreshSessions()
+            guard let session = daemon.sessionState.first, case .ok = session.status else { return false }
+            return FileManager.default.fileExists(atPath: beta.appending(path: newPath).path())
+        })
+        let sentinels = [alpha.appending(path: cachePath), beta.appending(path: cachePath),
+                         alpha.appending(path: newPath), beta.appending(path: newPath)]
+        let bytes = try sentinels.map { try Data(contentsOf: $0) }
+        let dates = try sentinels.map(modificationDate)
+        #expect(bytes[0] != bytes[1])
+        await #expect(throws: DaemonError.self) {
+            try await daemon.stageExclusionMigration(id: original.id, expectedPatterns: [], patterns: newRules,
+                                                     syncsVCSMetadata: syncsVCS)
+        }
+        #expect(daemon.sessionState.first?.id == original.id)
+        try await daemon.stageExclusionMigration(id: original.id, expectedPatterns: originalRules,
+                                                 patterns: newRules, syncsVCSMetadata: syncsVCS)
+        let staged = try #require(daemon.sessionState.first)
+        #expect(daemon.sessionState.count == 1)
+        #expect(staged.id != original.id)
+        #expect(staged.status.isResumable)
+        #expect(staged.exclusionPatterns == newRules)
+        #expect(staged.syncsVCSMetadata == syncsVCS)
+        #expect(try sentinels.map { try Data(contentsOf: $0) } == bytes)
+        #expect(try sentinels.map(modificationDate) == dates)
+        let backupDirectory = mutagenDataDirectory.appending(path: "exclusion-migration-backups")
+        let backups = try FileManager.default.contentsOfDirectory(atPath: backupDirectory.path())
+        #expect(backups.count == 1)
+
+        try await daemon.resumeSessions(ids: [staged.id])
+        try "updated".write(to: alpha.appending(path: normalPath), atomically: true, encoding: .utf8)
+        #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
+            (try? String(contentsOf: beta.appending(path: normalPath), encoding: .utf8)) == "updated"
+        })
+        #expect(try sentinels.map { try Data(contentsOf: $0) } == bytes)
+        #expect(try sentinels.map(modificationDate) == dates)
+        // Simulate local absence by moving only a disposable sentinel outside its synchronized root.
+        try FileManager.default.moveItem(at: sentinels[0], to: tempDir.appending(path: "saved-local-sentinel"))
+        await daemon.stop()
+        await daemon.tryStart()
+        #expect(daemon.sessionState.first?.exclusionPatterns == newRules)
+        try "reconnected".write(to: alpha.appending(path: normalPath), atomically: true, encoding: .utf8)
+        #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
+            (try? String(contentsOf: beta.appending(path: normalPath), encoding: .utf8)) == "reconnected"
+        })
+        #expect(try Data(contentsOf: sentinels[1]) == bytes[1])
+        #expect(try modificationDate(sentinels[1]) == dates[1])
+        #expect(!FileManager.default.fileExists(atPath: sentinels[0].path()))
+        try await daemon.deleteSessions(ids: [staged.id])
+    }
+
+    @Test
+    func interruptedExclusionMigrationKeepsOneWriter() async throws {
+        let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
+        try await daemon.createSession(arg: .init(
+            alpha: .init(path: mutagenAlphaDirectory.path(), protocolKind: .local),
+            beta: .init(path: mutagenBetaDirectory.path(), protocolKind: .local)
+        ))
+        #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(200)) { @MainActor in
+            await daemon.refreshSessions()
+            guard let session = daemon.sessionState.first, case .ok = session.status else { return false }
+            return session.endpointsConnected
+        })
+        let original = try #require(daemon.sessionState.first)
+        let replacement = try await daemon.prepareExclusionReplacement(
+            original: original, patterns: ["/.cache"], syncsVCSMetadata: false, promptCallback: nil
+        )
+        try await daemon.pauseSessions(ids: [original.id])
+        await daemon.stop()
+        await daemon.tryStart()
+        #expect(daemon.sessionState.count == 2)
+        for id in [original.id, replacement] {
+            await #expect(throws: DaemonError.self) { try await daemon.resumeSessions(ids: [id]) }
+            await #expect(throws: DaemonError.self) { try await daemon.resetSessions(ids: [id]) }
+        }
+        try await daemon.stageExclusionMigration(
+            id: original.id, expectedPatterns: [], patterns: ["/.cache"], syncsVCSMetadata: false
+        )
+        #expect(daemon.sessionState.map(\.id) == [replacement])
+        #expect(daemon.sessionState.first?.status.isResumable == true)
+        try await daemon.deleteSessions(ids: [replacement])
+    }
+
+    private func modificationDate(_ url: URL) throws -> Date? {
+        try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+}

@@ -218,6 +218,7 @@ struct FooterIcon: View {
 #if DEBUG
     #Preview {
         FileSyncConfig<PreviewVPN, PreviewFileSync>()
+            .environmentObject(AppState(persistent: false))
             .environmentObject(PreviewVPN())
             .environmentObject(PreviewFileSync())
     }

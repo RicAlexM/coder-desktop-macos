@@ -1,10 +1,12 @@
 import SwiftUI
 import VPNLib
 
+// swiftlint:disable:next type_body_length
 struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     var existingSession: FileSyncSession?
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var vpn: VPN
+    @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var fileSync: FS
 
     @State private var localPath: String = ""
@@ -19,9 +21,23 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     @State private var lastPromptMessage: String?
     @State private var metadataReview: GitMetadataPreflight?
     @State private var metadataCheckError: String?
+    @State private var reviewedExclusions: [String]?
+    @State private var reviewingExclusions = false
+    @State private var migrationConfirmation = false
+    @State private var migrationApproved = false
 
     private var selectedAgent: Agent? {
         vpn.menuState.agents.values.first { $0.primaryHost == remoteHostname }
+    }
+
+    private var exclusionPolicy: ExclusionPolicy {
+        appState.exclusionPreferences.policy(workspaceID: selectedAgent?.wsID)
+    }
+
+    private var currentExclusions: [String] { existingSession?.exclusionPatterns ?? [] }
+    private var selectedExclusions: [String] { reviewedExclusions ?? currentExclusions }
+    private var needsExclusionReview: Bool {
+        existingSession == nil && reviewedExclusions == nil && !exclusionPolicy.effectiveRules.isEmpty
     }
 
     var body: some View {
@@ -69,6 +85,16 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                     }
                 }
                 Section {
+                    LabeledContent("Exclusions") {
+                        HStack {
+                            Text(needsExclusionReview ? "Review defaults" : "\(selectedExclusions.count) rules")
+                                .foregroundStyle(.secondary)
+                            Button("Review…") { reviewingExclusions = true }
+                                .disabled(localPath.isEmpty || remotePath.isEmpty || selectedAgent == nil)
+                        }
+                    }
+                }
+                Section {
                     Toggle("Sync Git metadata", isOn: $syncsVCSMetadata)
                         .toggleStyle(.switch)
                         .disabled(selectedAgent == nil)
@@ -83,7 +109,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
             .formStyle(.grouped)
             .scrollDisabled(true)
             .scrollIndicators(.hidden)
-            .frame(height: 256)
+            .frame(height: 304)
             .padding(.horizontal)
             Divider()
             HStack {
@@ -112,7 +138,20 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                 remoteHostname = agents.first?.primaryHost
             }
         }
+        .onChange(of: localPath) { _, _ in resetExclusionReview() }
+        .onChange(of: remotePath) { _, _ in resetExclusionReview() }
+        .onChange(of: remoteHostname) { _, _ in resetExclusionReview() }
         .disabled(loading)
+        .alert("Migrate exclusion rules?", isPresented: $migrationConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Stage paused migration") { migrationApproved = true; Task { await submit() } }
+        } message: {
+            Text("""
+            The current configuration will be backed up and replaced with a paused session. \
+            Confirm that no other daemon controls the same paths. Resume the replacement only after review; \
+            a new synchronization baseline can transfer unrelated non-excluded files.
+            """)
+        }
         .alert("Error", isPresented: Binding(
             get: { createError != nil },
             set: { if !$0 { createError = nil } }
@@ -136,10 +175,28 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                 enableWithConflicts: { metadataReview = nil; Task { await submit(skipMetadataCheck: true) } }
             )
         }
+        .sheet(isPresented: $reviewingExclusions) {
+            ExclusionFolderReview(
+                policy: exclusionPolicy, localPath: localPath, remotePath: remotePath,
+                currentPatterns: currentExclusions, otherPatterns: existingSession?.otherExclusionPatterns ?? [],
+                workspaceName: selectedAgent?.wsName ?? "Workspace",
+                saveWorkspacePolicy: { policy in
+                    if let id = selectedAgent?.wsID {
+                        appState.exclusionPreferences.workspaceOverrides[id.uuidString] = policy
+                    }
+                },
+                accept: { rules in reviewedExclusions = rules; migrationApproved = false }
+            )
+        }
         .sheet(isPresented: $pickingRemote) {
             FilePicker(host: remoteHostname!, outputAbsPath: $remotePath)
                 .frame(width: 300, height: 400)
         }
+    }
+
+    private func resetExclusionReview() {
+        reviewedExclusions = nil
+        migrationApproved = false
     }
 
     private func endpointsAreUnchanged(for agent: Agent) -> Bool {
@@ -188,9 +245,34 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
         }
     }
 
+    // swiftlint:disable:next function_body_length cyclomatic_complexity
     func submit(skipMetadataCheck: Bool = false) async {
         createError = nil
         guard let remoteHostname, let agent = selectedAgent else { return }
+        if needsExclusionReview {
+            reviewingExclusions = true
+            return
+        }
+        let rulesChanged = selectedExclusions != currentExclusions
+        if let existingSession, !endpointsAreUnchanged(for: agent),
+           rulesChanged || !currentExclusions.isEmpty || !existingSession.otherExclusionPatterns.isEmpty
+        {
+            createError = .sessionUpdateFailure(
+                "Keep the endpoints unchanged when editing exclusions. Create another sync for different endpoints."
+            )
+            return
+        }
+        if rulesChanged, let existingSession, endpointsAreUnchanged(for: agent) {
+            guard existingSession.syncsVCSMetadata == syncsVCSMetadata else {
+                createError = .sessionUpdateFailure("Save Git metadata and exclusion changes separately.")
+                return
+            }
+            guard existingSession.supportsExclusionMigration else {
+                createError = .sessionUpdateFailure(ExclusionError.unsupportedSession.localizedDescription)
+                return
+            }
+            if !migrationApproved { migrationConfirmation = true; return }
+        }
         loading = true
         defer {
             loading = false
@@ -199,7 +281,12 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
 
         if !skipMetadataCheck, await !checkMetadataIfNeeded(for: agent, host: remoteHostname) { return }
         do throws(DaemonError) {
-            if let existingSession, endpointsAreUnchanged(for: agent) {
+            if let existingSession, endpointsAreUnchanged(for: agent), rulesChanged {
+                try await fileSync.stageExclusionMigration(
+                    id: existingSession.id, expectedPatterns: currentExclusions, patterns: selectedExclusions,
+                    syncsVCSMetadata: syncsVCSMetadata, promptCallback: { lastPromptMessage = $0 }
+                )
+            } else if let existingSession, endpointsAreUnchanged(for: agent) {
                 try await fileSync.updateSessionMetadata(
                     id: existingSession.id,
                     syncsVCSMetadata: syncsVCSMetadata,
@@ -213,7 +300,8 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                     arg: .init(
                         alpha: .init(path: localPath, protocolKind: .local),
                         beta: .init(path: remotePath, protocolKind: .ssh(host: remoteHostname)),
-                        syncsVCSMetadata: syncsVCSMetadata
+                        syncsVCSMetadata: syncsVCSMetadata,
+                        exclusionPatterns: selectedExclusions
                     ),
                     promptCallback: { lastPromptMessage = $0 }
                 )

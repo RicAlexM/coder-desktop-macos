@@ -4,6 +4,7 @@ import KeychainAccess
 import NetworkExtension
 import os
 import SwiftUI
+import VPNLib
 
 @MainActor
 class AppState: ObservableObject {
@@ -89,6 +90,13 @@ class AppState: ObservableObject {
         }
     }
 
+    @Published var exclusionPreferences: ExclusionPreferences {
+        didSet {
+            guard persistent, let encoded = try? JSONEncoder().encode(exclusionPreferences) else { return }
+            UserDefaults.standard.set(encoded, forKey: Keys.exclusionPreferences)
+        }
+    }
+
     func tunnelProviderProtocol() -> NETunnelProviderProtocol? {
         if !hasSession { return nil }
         let proto = NETunnelProviderProtocol()
@@ -124,6 +132,9 @@ class AppState: ObservableObject {
             ? UserDefaults.standard.bool(forKey: Keys.dangerousDisableCoderSignatureValidation)
             : false
         keychain = Keychain(service: Bundle.main.bundleIdentifier!)
+        _exclusionPreferences = Published(initialValue: persistent ? UserDefaults.standard.data(
+            forKey: Keys.exclusionPreferences
+        ).flatMap { try? JSONDecoder().decode(ExclusionPreferences.self, from: $0) } ?? .init() : .init())
         _hasSession = Published(initialValue: persistent ? UserDefaults.standard.bool(forKey: Keys.hasSession) : false)
         _baseAccessURL = Published(
             initialValue: persistent ? UserDefaults.standard.url(forKey: Keys.baseAccessURL) : nil
@@ -248,6 +259,7 @@ class AppState: ObservableObject {
         static let dangerousDisableCoderSignatureValidation = "DangerousDisableCoderSignatureValidation"
         static let skipHiddenIconAlert = "SkipHiddenIconAlert"
         static let trustedAppSchemes = "TrustedAppSchemes"
+        static let exclusionPreferences = "MutagenExclusionPreferences"
     }
 }
 

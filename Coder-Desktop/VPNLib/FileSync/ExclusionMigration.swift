@@ -1,0 +1,138 @@
+internal import MutagenProto
+import Foundation
+
+public extension MutagenDaemon {
+    /// Exclusion migration intentionally leaves the new session paused. Resuming it is a separate user action.
+    /// No file cleanup, flush, or synchronization cycle is performed on behalf of the migration itself.
+    func stageExclusionMigration(
+        id: String, expectedPatterns: [String], patterns: [String], syncsVCSMetadata: Bool,
+        promptCallback: (@MainActor (String) -> Void)? = nil
+    ) async throws(DaemonError) {
+        guard !stagingExclusionMigration else {
+            throw .sessionUpdateFailure("An exclusion migration is already in progress.")
+        }
+        stagingExclusionMigration = true
+        defer { stagingExclusionMigration = false }
+        await refreshSessions()
+        guard case .running = state else { throw .daemonNotRunning }
+        guard let original = sessionState.first(where: { $0.id == id }), original.exclusionPatterns == expectedPatterns
+        else {
+            throw .sessionUpdateFailure("The session configuration changed. Refresh and preview the exclusions again.")
+        }
+        guard original.syncsVCSMetadata == syncsVCSMetadata else {
+            throw .sessionUpdateFailure("Save Git metadata and exclusion changes separately.")
+        }
+        guard original.supportsExclusionMigration else {
+            throw .sessionUpdateFailure(ExclusionError.unsupportedSession.localizedDescription)
+        }
+        try validateExclusions(
+            patterns: patterns, alpha: original.rawSession.alpha.path, beta: original.rawSession.beta.path
+        )
+        try ensureNoOverlappingSession(original)
+        let replacementID = try await prepareExclusionReplacement(
+            original: original, patterns: patterns, syncsVCSMetadata: syncsVCSMetadata, promptCallback: promptCallback
+        )
+        try await finishMetadataUpdate(original: original, replacementID: replacementID, shouldResume: false)
+    }
+
+    internal func prepareExclusionReplacement(
+        original: FileSyncSession, patterns: [String], syncsVCSMetadata: Bool,
+        promptCallback: (@MainActor (String) -> Void)?
+    ) async throws(DaemonError) -> String {
+        let replacements = sessionState.filter { $0.replacesSessionID == original.id }
+        guard replacements.count <= 1 else {
+            throw .sessionUpdateFailure("Multiple paused replacements require review before continuing.")
+        }
+        if let replacement = replacements.first {
+            guard replacement.rawSession.paused, replacement.exclusionPatterns == patterns,
+                  replacement.syncsVCSMetadata == syncsVCSMetadata,
+                  let backup = replacement.rawSession.labels[FileSyncSession.exclusionBackupLabel]
+            else { throw .sessionUpdateFailure("Resolve the previous paused migration first.") }
+            try verifyExclusionBackup(id: backup, original: original)
+            return replacement.id
+        }
+        guard case .ok = original.status, original.errors.isEmpty, original.endpointsConnected else {
+            throw .sessionUpdateFailure("Both endpoints must be connected and watching without conflicts.")
+        }
+        let backup = try saveExclusionBackup(original: original)
+        return try await createMetadataReplacement(
+            original: original, syncsVCSMetadata: syncsVCSMetadata, shouldResume: false,
+            exclusionPatterns: patterns, exclusionBackup: backup, promptCallback: promptCallback
+        )
+    }
+
+    internal func validateExclusions(patterns: [String], alpha: String, beta: String) throws(DaemonError) {
+        do {
+            try ExclusionRoot.validate(alpha)
+            try ExclusionRoot.validate(beta)
+            for pattern in patterns {
+                _ = try ExclusionPattern(pattern)
+            }
+        } catch { throw .sessionUpdateFailure(error.localizedDescription) }
+    }
+
+    private func ensureNoOverlappingSession(_ original: FileSyncSession) throws(DaemonError) {
+        for session in sessionState where session.id != original.id && session.replacesSessionID != original.id {
+            let endpoints = [session.rawSession.alpha, session.rawSession.beta]
+            for source in [original.rawSession.alpha, original.rawSession.beta] {
+                for other in endpoints where source.protocol == other.protocol &&
+                    source.host.caseInsensitiveCompare(other.host) == .orderedSame
+                {
+                    if exclusionPathsOverlap(source.path, other.path, local: source.protocol == .local) {
+                        throw .sessionUpdateFailure("Another sync session has overlapping endpoints.")
+                    }
+                }
+            }
+        }
+    }
+
+    private func exclusionPathsOverlap(_ first: String, _ second: String, local: Bool) -> Bool {
+        let firstPath = local ? URL(fileURLWithPath: (first as NSString).expandingTildeInPath)
+            .resolvingSymlinksInPath().path(percentEncoded: false) : first
+        let secondPath = local ? URL(fileURLWithPath: (second as NSString).expandingTildeInPath)
+            .resolvingSymlinksInPath().path(percentEncoded: false) : second
+        if !local && (!firstPath.hasPrefix("/") || !secondPath.hasPrefix("/")) { return true }
+        let a = firstPath.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        let b = secondPath.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        return a.isEmpty || b.isEmpty || a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/")
+    }
+
+    private func saveExclusionBackup(original: FileSyncSession) throws(DaemonError) -> String {
+        let id = UUID().uuidString
+        let directory = mutagenDataDirectory.appending(path: "exclusion-migration-backups")
+        for session in sessionState {
+            for endpoint in [session.rawSession.alpha, session.rawSession.beta] where endpoint.protocol == .local {
+                if exclusionPathsOverlap(endpoint.path, directory.path(percentEncoded: false), local: true) {
+                    throw .sessionUpdateFailure("The configuration backup directory overlaps a synchronized root.")
+                }
+            }
+        }
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
+            let file = directory.appending(path: id + ".pb")
+            try original.rawSession.serializedData().write(to: file, options: .atomic)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: file.path(percentEncoded: false)
+            )
+            try verifyExclusionBackup(id: id, original: original)
+            return id
+        } catch {
+            throw .sessionUpdateFailure("Could not save and verify the configuration: \(error.localizedDescription)")
+        }
+    }
+
+    private func verifyExclusionBackup(id: String, original: FileSyncSession) throws(DaemonError) {
+        guard UUID(uuidString: id) != nil else { throw .sessionUpdateFailure("Invalid migration backup identifier.") }
+        let file = mutagenDataDirectory.appending(path: "exclusion-migration-backups").appending(path: id + ".pb")
+        do {
+            let backup = try Synchronization_Session(serializedBytes: Data(contentsOf: file))
+            guard backup.identifier == original.id, backup.configuration == original.rawSession.configuration,
+                  backup.alpha == original.rawSession.alpha, backup.beta == original.rawSession.beta,
+                  backup.configurationAlpha == original.rawSession.configurationAlpha,
+                  backup.configurationBeta == original.rawSession.configurationBeta
+            else { throw DaemonError.sessionUpdateFailure("The migration backup does not match the original session.") }
+        } catch { throw .sessionUpdateFailure("Unable to verify the migration backup: \(error.localizedDescription)") }
+    }
+}

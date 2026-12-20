@@ -1,0 +1,68 @@
+import Foundation
+
+/// The supported Mutagen-style pattern subset: literal path components, *, ?, complete ** components, and ! negation.
+/// Directory-only and ambiguous glob syntax are rejected rather than silently approximated.
+public struct ExclusionPattern: Sendable {
+    public let pattern: String
+    public let negated: Bool
+    private let leafMatch: Bool
+    private let expression: NSRegularExpression
+
+    public init(_ pattern: String) throws {
+        self.pattern = pattern
+        negated = pattern.hasPrefix("!")
+        var body = negated ? String(pattern.dropFirst()) : pattern
+        let absolute = body.hasPrefix("/")
+        if absolute { body.removeFirst() }
+        let components = body.split(separator: "/", omittingEmptySubsequences: false)
+        guard !body.isEmpty, !body.hasSuffix("/"), !body.hasPrefix("!"),
+              body.rangeOfCharacter(from: .controlCharacters) == nil,
+              body.rangeOfCharacter(from: CharacterSet(charactersIn: "[]{}\\")) == nil,
+              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && $0 != ".git" }),
+              body.contains(where: { !"*?./ ".contains($0) }),
+              components.last != "**", components.allSatisfy({ !$0.contains("**") || $0 == "**" })
+        else { throw ExclusionError.invalidPattern(pattern) }
+        leafMatch = !absolute && components.count == 1
+        // A double star followed by a slash matches zero or more complete path components.
+        var regex = "^"
+        for (index, part) in components.enumerated() {
+            if part == "**" {
+                regex += index == components.count - 1 ? ".*" : "(?:[^/]+/)*"
+            } else {
+                let partRegex = part.map { character in
+                    switch character {
+                    case "*": "[^/]*"
+                    case "?": "[^/]"
+                    default: NSRegularExpression.escapedPattern(for: String(character))
+                    }
+                }.joined()
+                regex += partRegex
+                if index < components.count - 1 { regex += "/" }
+            }
+        }
+        expression = try NSRegularExpression(pattern: regex + "$")
+    }
+
+    public func matches(_ relativePath: String) -> Bool {
+        let path = leafMatch ? relativePath.split(separator: "/").last.map(String.init) ?? "" : relativePath
+        return expression.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil
+    }
+}
+
+public struct ExclusionMatcher: Sendable {
+    private let patterns: [ExclusionPattern]
+
+    public init(rules: [ExclusionRule]) throws {
+        patterns = try rules.map { try ExclusionPattern($0.pattern) }
+    }
+
+    /// The last matching rule wins. Callers must not descend into an excluded parent to unignore a child.
+    public func match(relativePath: String) -> (excludedRule: Int?, overlappingRules: Int) {
+        var selected: Int?
+        var positives = 0
+        for (index, pattern) in patterns.enumerated() where pattern.matches(relativePath) {
+            if pattern.negated { selected = nil } else { selected = index; positives += 1 }
+        }
+        return (selected, max(0, positives - 1))
+    }
+}

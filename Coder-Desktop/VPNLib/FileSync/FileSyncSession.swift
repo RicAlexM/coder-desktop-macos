@@ -7,11 +7,16 @@ public struct FileSyncSession: Identifiable {
     public let alphaPath: String
     public let name: String
     public let syncsVCSMetadata: Bool
+    public let exclusionPatterns: [String]
+    public let otherExclusionPatterns: [String]
+    public let supportsExclusionMigration: Bool
+    let endpointsConnected: Bool
     let replacesSessionID: String?
 
     let rawSession: Synchronization_Session
     static let replacesSessionLabel = "coder-replaces-session"
     static let resumeReplacementLabel = "coder-resume-replacement"
+    static let exclusionBackupLabel = "coder-exclusion-backup"
 
     public let agentHost: String
     public let betaPath: String
@@ -22,12 +27,19 @@ public struct FileSyncSession: Identifiable {
 
     public let errors: [FileSyncError]
 
+    // swiftlint:disable:next function_body_length
     init(state: Synchronization_State) {
         id = state.session.identifier
         name = state.session.name
         rawSession = state.session
         syncsVCSMetadata = state.session.configuration.ignoreVcsmode != .ignore
         replacesSessionID = state.session.labels[Self.replacesSessionLabel]
+        exclusionPatterns = state.session.configuration.ignores
+        otherExclusionPatterns = state.session.configuration.defaultIgnores +
+            state.session.configurationAlpha.ignores + state.session.configurationBeta.ignores +
+            state.session.configurationAlpha.defaultIgnores + state.session.configurationBeta.defaultIgnores
+        endpointsConnected = state.alphaState.connected && state.betaState.connected && state.successfulCycles > 0
+        supportsExclusionMigration = Self.supportsExclusions(state.session) && otherExclusionPatterns.isEmpty
 
         // If the protocol isn't what we expect for alpha or beta, show unknown
         alphaPath = if state.session.alpha.protocol == Url_Protocol.local, !state.session.alpha.path.isEmpty {
@@ -83,6 +95,14 @@ public struct FileSyncSession: Identifiable {
         errors = accumulateErrors(from: state)
     }
 
+    private static func supportsExclusions(_ session: Synchronization_Session) -> Bool {
+        let configurations = [session.configuration, session.configurationAlpha, session.configurationBeta]
+        return configurations.allSatisfy { config in
+            (config.ignoreSyntax == .default || config.ignoreSyntax == .mutagen) &&
+                (config.synchronizationMode == .default || config.synchronizationMode == .twoWaySafe)
+        }
+    }
+
     #if DEBUG
         /// Constructs an in-memory session for the application's visual review mode.
         public init(reviewID: String, request: CreateSyncSessionRequest, sizeBytes: UInt64 = 0, paused: Bool = false) {
@@ -93,6 +113,10 @@ public struct FileSyncSession: Identifiable {
                     $0.alpha = request.alpha.mutagenURL
                     $0.beta = request.beta.mutagenURL
                     $0.configuration.ignoreVcsmode = request.syncsVCSMetadata ? .propagate : .ignore
+                    if !request.exclusionPatterns.isEmpty {
+                        $0.configuration.ignores = request.exclusionPatterns
+                        $0.configuration.ignoreSyntax = .mutagen
+                    }
                     $0.paused = paused
                 }
                 $0.alphaState.totalFileSize = sizeBytes

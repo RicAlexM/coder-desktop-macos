@@ -49,6 +49,7 @@ struct DesktopApp: App {
         .windowResizability(.contentSize)
         Window("Coder File Sync", id: Windows.fileSync.rawValue) {
             FileSyncConfig<CoderVPNService, MutagenDaemon>()
+                .environmentObject(appDelegate.state)
                 .environmentObject(appDelegate.fileSyncDaemon)
                 .environmentObject(appDelegate.vpn)
                 .showDockIconWhenOpen()
