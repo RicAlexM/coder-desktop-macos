@@ -9,6 +9,7 @@ on:
       - main
     paths-ignore:
       - "README.md"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -57,6 +58,30 @@ jobs:
       - name: Generate native Xcode project
         run: make
 
+      - name: Identify the native Swift dependency cache
+        if: github.repository == 'RicAlexM/coder-desktop-macos'
+        id: native-cache-key
+        env:
+          DEPENDENCY_HASH: ${{ hashFiles('Coder-Desktop/Package.resolved', 'Coder-Desktop/Proto/**', 'Coder-Desktop/project.yml', 'Coder-Desktop/Coder-Desktop.xctestplan', 'Makefile', 'mise.toml', 'mise.lock') }}
+        run: |
+          toolchain=$( { sw_vers -buildVersion; xcodebuild -version; xcrun swiftc --version; } | shasum -a 256 | cut -c1-16 )
+          echo "key=swift-compiled-native-test-arm64-v1-$toolchain-$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled native Swift packages
+        if: github.repository == 'RicAlexM/coder-desktop-macos'
+        id: native-cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.native-cache-key.outputs.key }}
+          path: |
+            ${{ runner.temp }}/swift-packages
+            ${{ runner.temp }}/test-deriveddata/Build
+            ${{ runner.temp }}/test-deriveddata/ModuleCache.noindex
+            ${{ runner.temp }}/test-deriveddata/SDKStatCaches.noindex
+            ${{ runner.temp }}/test-deriveddata/SDKExplicitPrecompiledModules
+            ${{ runner.temp }}/test-deriveddata/info.plist
+
       - name: Resolve locked Swift packages
         timeout-minutes: 10
         run: |
@@ -69,6 +94,7 @@ jobs:
             -scmProvider system -packageAuthorizationProvider netrc
 
       - name: Build native test targets
+        id: native-build
         timeout-minutes: 30
         run: |
           xcodebuild \
@@ -98,6 +124,36 @@ jobs:
             -parallel-testing-enabled NO \
             CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
             test-without-building
+
+      # The tests need all first-party products, so prepare the reusable dependency cache after execution.
+      - name: Remove app and test products before caching
+        if: ${{ !cancelled() && github.repository == 'RicAlexM/coder-desktop-macos' && github.event_name != 'pull_request' && steps.native-build.conclusion == 'success' && steps.native-cache.outputs.cache-hit != 'true' }}
+        id: prepare-native-cache
+        run: |
+          project_intermediates="$RUNNER_TEMP/test-deriveddata/Build/Intermediates.noindex/Coder-Desktop.build"
+          test -d "$project_intermediates"
+          rm -rf -- "$project_intermediates"
+          products="$RUNNER_TEMP/test-deriveddata/Build/Products/Debug"
+          rm -rf -- "$products/Coder Desktop.app" "$products/Coder_Desktop.swiftmodule" \
+            "$products/CoderSDK.framework" "$products/VPNLib.framework" \
+            "$products/com.coder.Coder-Desktop.Helper" "$products/com_coder_Coder_Desktop_Helper.swiftmodule" \
+            "$products/com.coder.Coder-Desktop.VPN.systemextension" "$products/com_coder_Coder_Desktop_VPN.swiftmodule" \
+            "$products"/*.xctest "$products"/*Tests.swiftmodule
+          find "$RUNNER_TEMP/test-deriveddata/Build/Products" -maxdepth 1 -name '*.xctestrun' -type f -delete
+
+      - name: Save compiled native Swift packages
+        if: ${{ !cancelled() && steps.prepare-native-cache.conclusion == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.native-cache-key.outputs.key }}
+          path: |
+            ${{ runner.temp }}/swift-packages
+            ${{ runner.temp }}/test-deriveddata/Build
+            ${{ runner.temp }}/test-deriveddata/ModuleCache.noindex
+            ${{ runner.temp }}/test-deriveddata/SDKStatCaches.noindex
+            ${{ runner.temp }}/test-deriveddata/SDKExplicitPrecompiledModules
+            ${{ runner.temp }}/test-deriveddata/info.plist
 
       - name: Report failure diagnostics
         if: failure()
