@@ -180,7 +180,7 @@ components[0].update(BundleIsRelocatable=False, BundleHasStrictIdentifier=False,
 file.write_bytes(plistlib.dumps(components))
 PY
 mkdir "$temp_dir/installer-scripts"
-cp scripts/fork-release/{preinstall,postinstall} "$temp_dir/installer-scripts/"
+cp scripts/fork-release/{preinstall,postinstall,wait-for-coder-shutdown.sh} "$temp_dir/installer-scripts/"
 # Build and exercise the installer migration using the public SystemConfiguration API.
 migration_source=scripts/fork-release/vpn-profile-migration.swift
 swiftc -parse-as-library -D VPN_MIGRATION_TESTS "$migration_source" \
@@ -205,6 +205,7 @@ spctl --assess --type install --verbose=2 "$pkg"
 pkgutil --expand-full "$pkg" "$temp_dir/package-inspection"
 payload_app="$temp_dir/package-inspection/Payload/Coder Desktop.app"
 [[ -d "$payload_app" ]]
+cmp scripts/fork-release/wait-for-coder-shutdown.sh "$temp_dir/package-inspection/Scripts/wait-for-coder-shutdown.sh"
 migration_helper="$temp_dir/package-inspection/Scripts/vpn-profile-migration"
 codesign --verify --strict -R="anchor apple generic and identifier \"$ID.vpn-profile-migration\" and certificate leaf[subject.OU] = \"$TEAM\"" "$migration_helper"
 architectures=" $(lipo -archs "$migration_helper") "

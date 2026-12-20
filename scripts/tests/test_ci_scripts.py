@@ -49,6 +49,52 @@ class TemporaryTest(unittest.TestCase):
                 runpy.run_path(str(path), run_name="__main__")
 
 
+class InstallerShutdownTests(TemporaryTest):
+    def run_shutdown(self, functions, expect_success):
+        command = f"""
+set -euo pipefail
+source "$1"
+sleep() {{ :; }}
+{functions}
+wait_for_coder_shutdown
+"""
+        result = subprocess.run(
+            ["bash", "-c", command, "shutdown-test", str(RELEASE / "wait-for-coder-shutdown.sh")],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode == 0, expect_success, result.stderr)
+        return result
+
+    def test_waits_for_app_and_stops_only_a_verified_daemon(self):
+        self.run_shutdown("""
+coder_client_running() { return 1; }
+coder_daemon_pids() { if [[ ! -f stopped ]]; then printf '42\n'; fi; }
+coder_daemon_is_owned() { [[ "$1" == 42 ]]; }
+signal_coder_daemon() { printf '%s\n' "$1" > stopped; }
+""", True)
+        self.assertEqual((self.root / "stopped").read_text().strip(), "42")
+
+    def test_running_app_is_never_force_stopped(self):
+        result = self.run_shutdown("""
+coder_client_running() { return 0; }
+coder_daemon_pids() { printf '42\n'; }
+coder_daemon_is_owned() { return 0; }
+signal_coder_daemon() { touch stopped; }
+""", False)
+        self.assertIn("still running", result.stderr)
+        self.assertFalse((self.root / "stopped").exists())
+
+    def test_unverified_or_stuck_daemon_does_not_allow_install(self):
+        result = self.run_shutdown("""
+coder_client_running() { return 1; }
+coder_daemon_pids() { printf '42\n'; }
+coder_daemon_is_owned() { return 1; }
+signal_coder_daemon() { touch stopped; }
+""", False)
+        self.assertIn("did not stop", result.stderr)
+        self.assertFalse((self.root / "stopped").exists())
+
+
 class AppcastTests(TemporaryTest):
     def test_feed_contains_version_and_signed_https_installer(self):
         pkg = self.root / "Coder-Desktop-Fork-v0.8.6-rev.1.pkg"

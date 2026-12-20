@@ -27,11 +27,10 @@ if [[ -e "$LEGACY" || -L "$LEGACY" ]]; then
     verify_fork "$LEGACY" || { echo "Unexpected legacy Coder Desktop app identity." >&2; exit 1; }
 fi
 
-# Require the user to close both clients and their file-sync daemons.
-if pgrep -f '^/Applications/Coder Desktop( Fork)?\.app/Contents/(MacOS/Coder Desktop|Resources/mutagen-darwin-(amd64|arm64))( |$)' >/dev/null; then
-    echo "Quit both Coder Desktop installations and wait for file sync to stop before installing." >&2
-    exit 1
-fi
+# Sparkle quits the app automatically. Give its shutdown handler time to
+# stop the sync daemon, and gracefully terminate a remaining app-owned daemon.
+source "$(dirname "$0")/wait-for-coder-shutdown.sh"
+wait_for_coder_shutdown
 
 # Keep a verified copy of the existing app before modifying the installation.
 if [[ -d "$APP" ]]; then
@@ -57,6 +56,9 @@ while read -r vpn_id; do
         [[ "$(scutil --nc status "$vpn_id" | head -1)" == Disconnected ]] || exit 1
     fi
 done < <(scutil --nc list | awk '/\((dev\.ricalexm\.coderdesktop|com\.coder\.Coder-Desktop)\)/ {for (i=1;i<=NF;i++) if (length($i)==36 && $i ~ /^[0-9A-Fa-f-]+$/) print $i}')
+
+# Check once more after backups and VPN shutdown, in case a client restarted.
+wait_for_coder_shutdown
 
 for helper in "$FORK_ID.Helper" "$OFFICIAL_ID.Helper"; do
     if launchctl print "system/$helper" >/dev/null 2>&1; then

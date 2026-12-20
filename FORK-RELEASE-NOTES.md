@@ -1,3 +1,9 @@
+## Revision 3 fix
+
+- Make in-app updates wait for Coder Desktop to finish shutting down and
+  gracefully stop any remaining app-owned Mutagen daemon before installing.
+  Existing session configurations and synchronization archives are preserved.
+
 ## Revision 2 fixes
 
 - Automatically remove disconnected VPN services from the replaced upstream
