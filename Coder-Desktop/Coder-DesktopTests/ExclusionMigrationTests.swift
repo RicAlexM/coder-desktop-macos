@@ -115,6 +115,72 @@ extension FileSyncDaemonTests {
         try await daemon.deleteSessions(ids: [replacement])
     }
 
+    @Test
+    func migrationRejectsMissingOverlappingRoot() async throws {
+        let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
+        try await daemon.createSession(arg: .init(
+            alpha: .init(path: mutagenAlphaDirectory.path(), protocolKind: .local),
+            beta: .init(path: mutagenBetaDirectory.path(), protocolKind: .local)
+        ))
+        #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(200)) { @MainActor in
+            await daemon.refreshSessions()
+            guard let session = daemon.sessionState.first, case .ok = session.status else { return false }
+            return session.endpointsConnected
+        })
+        let original = try #require(daemon.sessionState.first)
+        let missingLocal = mutagenAlphaDirectory.appending(path: "missing")
+        let missingRemote = tempDir.appending(path: "other-missing")
+        try await daemon.createSession(arg: .init(
+            alpha: .init(path: missingLocal.path(), protocolKind: .local),
+            beta: .init(path: missingRemote.path(), protocolKind: .local)
+        ))
+        let ids = Set(daemon.sessionState.map(\.id))
+        #expect(ids.count == 2)
+        await #expect(throws: DaemonError.self) {
+            try await daemon.stageExclusionMigration(
+                id: original.id, expectedPatterns: [], patterns: ["/.cache"], syncsVCSMetadata: false
+            )
+        }
+        #expect(Set(daemon.sessionState.map(\.id)) == ids)
+        try await daemon.deleteSessions(ids: Array(ids))
+    }
+
+    @Test
+    func migrationRejectsConflictPausedAndOffline() async throws {
+        let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
+        let local = mutagenAlphaDirectory.appending(path: "source")
+        let remote = mutagenBetaDirectory.appending(path: "source")
+        try Data("alpha".utf8).write(to: local)
+        try Data("beta".utf8).write(to: remote)
+        try await daemon.createSession(arg: .init(
+            alpha: .init(path: mutagenAlphaDirectory.path(), protocolKind: .local),
+            beta: .init(path: mutagenBetaDirectory.path(), protocolKind: .local)
+        ))
+        #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(200)) { @MainActor in
+            await daemon.refreshSessions()
+            guard let session = daemon.sessionState.first, case .conflicts = session.status else { return false }
+            return true
+        })
+        let id = try #require(daemon.sessionState.first?.id)
+        func rejectMigration() async {
+            await #expect(throws: DaemonError.self) {
+                try await daemon.stageExclusionMigration(
+                    id: id, expectedPatterns: [], patterns: ["/.cache"], syncsVCSMetadata: false
+                )
+            }
+        }
+        await rejectMigration()
+        try await daemon.pauseSessions(ids: [id])
+        await rejectMigration()
+        await daemon.stop()
+        await rejectMigration()
+        await daemon.tryStart()
+        #expect(daemon.sessionState.map(\.id) == [id])
+        #expect(try Data(contentsOf: local) == Data("alpha".utf8))
+        #expect(try Data(contentsOf: remote) == Data("beta".utf8))
+        try await daemon.deleteSessions(ids: [id])
+    }
+
     private func modificationDate(_ url: URL) throws -> Date? {
         try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }

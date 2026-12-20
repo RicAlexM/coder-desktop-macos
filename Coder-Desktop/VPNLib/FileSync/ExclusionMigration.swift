@@ -1,4 +1,5 @@
 internal import MutagenProto
+import Darwin
 import Foundation
 
 public extension MutagenDaemon {
@@ -115,14 +116,36 @@ public extension MutagenDaemon {
     }
 
     private func exclusionPathsOverlap(_ first: String, _ second: String, local: Bool) -> Bool {
-        let firstPath = local ? URL(fileURLWithPath: (first as NSString).expandingTildeInPath)
-            .resolvingSymlinksInPath().path(percentEncoded: false) : first
-        let secondPath = local ? URL(fileURLWithPath: (second as NSString).expandingTildeInPath)
-            .resolvingSymlinksInPath().path(percentEncoded: false) : second
-        if !local && (!firstPath.hasPrefix("/") || !secondPath.hasPrefix("/")) { return true }
+        let firstPath = local ? canonicalLocalPath(first) : normalizedRemotePath(first)
+        let secondPath = local ? canonicalLocalPath(second) : normalizedRemotePath(second)
+        guard let firstPath, let secondPath else { return true }
         let a = firstPath.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
         let b = secondPath.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
         return a.isEmpty || b.isEmpty || a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/")
+    }
+
+    /// Resolve the nearest existing ancestor so missing roots still compare against their canonical parent.
+    private func canonicalLocalPath(_ path: String) -> String? {
+        var url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).standardizedFileURL
+        var suffix: [String] = []
+        while true {
+            let path = url.path(percentEncoded: false)
+            if let resolved = realpath(path, nil) {
+                defer { free(resolved) }
+                let ancestor = URL(fileURLWithPath: String(cString: resolved))
+                return suffix.reversed().reduce(ancestor) { $0.appending(path: $1) }.path(percentEncoded: false)
+            }
+            guard errno == ENOENT, path != "/" else { return nil }
+            suffix.append(url.lastPathComponent)
+            url.deleteLastPathComponent()
+        }
+    }
+
+    private func normalizedRemotePath(_ path: String) -> String? {
+        guard path.hasPrefix("/") else { return nil }
+        let parts = path.split(separator: "/")
+        guard !parts.contains("..") else { return nil }
+        return "/" + parts.filter { $0 != "." }.joined(separator: "/")
     }
 
     private func saveExclusionBackup(original: FileSyncSession) throws(DaemonError) -> String {
