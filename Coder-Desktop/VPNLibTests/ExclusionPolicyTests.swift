@@ -6,8 +6,9 @@ struct ExclusionPolicyTests {
     @Test
     func catalogueAndFrozenPolicies() throws {
         let catalogue = try ExclusionCatalogue.load()
-        #expect(catalogue.groups.count == 22)
-        #expect(catalogue.groups.reduce(0) { $0 + $1.patterns.count } == 248)
+        #expect(catalogue.groups.count == 23)
+        #expect(catalogue.groups.reduce(0) { $0 + $1.patterns.count } == 259)
+        #expect(catalogue.version == 2)
         #expect(!catalogue.autoApply && !catalogue.autoCleanup)
         #expect(ExclusionPreferences().global.effectiveRules.isEmpty)
         for group in catalogue.groups where group.policy != .manual {
@@ -34,6 +35,31 @@ struct ExclusionPolicyTests {
         #expect(restored == preferences)
         #expect(restored.policy(workspaceID: workspace).effectiveRules.isEmpty)
         #expect(restored.policy(workspaceID: UUID()) == policy)
+    }
+
+    @Test
+    func aiToolStateIsHomeScopedAndOptIn() throws {
+        let catalogue = try ExclusionCatalogue.load()
+        let previous = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: ["cache"], disabledPresetPatterns: [], customPatterns: []
+        )
+        var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(previous)) as? [String: Any] ?? [:]
+        legacy["catalogueVersion"] = 1
+        let restored = try JSONDecoder().decode(
+            ExclusionPolicy.self, from: JSONSerialization.data(withJSONObject: legacy)
+        )
+        #expect(restored.catalogueVersion == 1)
+        #expect(restored.effectiveRules.map(\.pattern) == ["/.cache"])
+        let policy = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: ["ai_tool_state"], disabledPresetPatterns: [], customPatterns: []
+        )
+        #expect(policy.effectiveRules.count == 11)
+        #expect(policy.rules(homeRootConfirmed: false).isEmpty)
+        let matcher = try ExclusionMatcher(rules: policy.rules(homeRootConfirmed: true))
+        #expect(matcher.match(relativePath: ".codex").excludedRule != nil)
+        #expect(matcher.match(relativePath: ".opencode").excludedRule != nil)
+        #expect(matcher.match(relativePath: "project/.codex").excludedRule == nil)
+        #expect(matcher.match(relativePath: "project/.claude").excludedRule == nil)
     }
 
     @Test

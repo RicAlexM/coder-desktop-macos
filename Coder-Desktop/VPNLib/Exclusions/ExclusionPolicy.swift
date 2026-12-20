@@ -10,7 +10,9 @@ public struct ExclusionCatalogue: Codable, Sendable {
         public let note: String
         public let patterns: [String]
 
-        public var title: String { id.replacingOccurrences(of: "_", with: " ").capitalized }
+        public var title: String {
+            id == "ai_tool_state" ? "AI Tool State" : id.replacingOccurrences(of: "_", with: " ").capitalized
+        }
     }
 
     public let version: Int
@@ -62,7 +64,7 @@ public struct ExclusionPolicy: Codable, Equatable, Sendable {
     public let effectiveRules: [ExclusionRule]
 
     public static let empty = Self(
-        catalogueVersion: 1, selectedGroupIDs: [], disabledPresetPatterns: [], customPatterns: [], effectiveRules: []
+        catalogueVersion: 2, selectedGroupIDs: [], disabledPresetPatterns: [], customPatterns: [], effectiveRules: []
     )
 
     public static func resolve(

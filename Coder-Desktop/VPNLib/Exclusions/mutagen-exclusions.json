@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "syntax": "mutagen",
   "autoApply": false,
   "autoCleanup": false,
@@ -273,6 +273,25 @@
         "/.claude/shell-snapshots",
         "/.gemini/tmp",
         "/.local/share/opencode/log"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "ai_tool_state",
+      "policy": "review",
+      "note": "Machine-specific AI agent runtime, settings, credentials and history. Review before opting in; existing copies are preserved.",
+      "patterns": [
+        "/.codex",
+        "/.opencode",
+        "/.claude",
+        "/.gemini",
+        "/.copilot",
+        "/.cursor",
+        "/.windsurf",
+        "/.continue",
+        "/.codeium",
+        "/.aider",
+        "/.kiro"
       ]
     },
     {
