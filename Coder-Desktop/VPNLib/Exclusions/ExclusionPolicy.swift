@@ -23,6 +23,10 @@ public struct ExclusionCatalogue: Codable, Sendable {
     public let autoCleanup: Bool
     public let groups: [Group]
 
+    public var selectableGroupIDs: Set<String> {
+        Set(groups.filter { $0.policy != .manual }.map(\.id))
+    }
+
     public static func load() throws -> Self {
         let bundle = Bundle(for: CatalogueResource.self)
         guard let url = bundle.url(forResource: "mutagen-exclusions", withExtension: "json") else {
@@ -66,16 +70,19 @@ public struct ExclusionPolicy: Codable, Equatable, Sendable {
     public let effectiveRules: [ExclusionRule]
 
     public static let empty = Self(
-        catalogueVersion: 3, selectedGroupIDs: [], disabledPresetPatterns: [], customPatterns: [], effectiveRules: []
+        catalogueVersion: 4, selectedGroupIDs: [], disabledPresetPatterns: [], customPatterns: [], effectiveRules: []
     )
 
     public static func resolve(
         catalogue: ExclusionCatalogue, selectedGroupIDs: Set<String>, disabledPresetPatterns: Set<String>,
         customPatterns: [String]
     ) throws -> Self {
-        let selectable = catalogue.groups.filter { $0.policy != .manual }
-        guard selectedGroupIDs.isSubset(of: Set(selectable.map(\.id))) else { throw ExclusionError.invalidGroup }
-        let selected = selectable.filter { selectedGroupIDs.contains($0.id) }
+        guard selectedGroupIDs.isSubset(of: catalogue.selectableGroupIDs) else { throw ExclusionError.invalidGroup }
+        let selected = catalogue.groups.filter { selectedGroupIDs.contains($0.id) }
+        let coverage = ExclusionPresetCoverage(
+            catalogue: catalogue, selectedGroupIDs: selectedGroupIDs,
+            disabledPresetPatterns: disabledPresetPatterns, customPatterns: customPatterns
+        )
         var rules: [ExclusionRule] = []
         var seen = Set<String>()
         for group in selected {
@@ -85,10 +92,12 @@ public struct ExclusionPolicy: Codable, Equatable, Sendable {
                 else { throw ExclusionError.invalidGroup }
             }
             for pattern in group.patterns where !disabledPresetPatterns.contains(pattern) {
-                guard !ExclusionPattern.homeHiddenPair.contains(pattern) ||
-                    group.id == ExclusionCatalogue.homeHiddenGroupID
-                else { throw ExclusionError.invalidGroup }
-                if seen.insert(pattern).inserted {
+                if ExclusionPattern.homeHiddenPair.contains(pattern) {
+                    guard group.id == ExclusionCatalogue.homeHiddenGroupID else { throw ExclusionError.invalidGroup }
+                } else {
+                    _ = try ExclusionPattern(pattern)
+                }
+                if !coverage.covers(pattern, in: group), seen.insert(pattern).inserted {
                     rules.append(.init(pattern: pattern, groupID: group.id, reason: group.note, scope: group.scope))
                 }
             }

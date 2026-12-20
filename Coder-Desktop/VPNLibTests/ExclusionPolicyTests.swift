@@ -8,7 +8,7 @@ struct ExclusionPolicyTests {
         let catalogue = try ExclusionCatalogue.load()
         #expect(catalogue.groups.count == 24)
         #expect(catalogue.groups.reduce(0) { $0 + $1.patterns.count } == 261)
-        #expect(catalogue.version == 3)
+        #expect(catalogue.version == 4)
         #expect(!catalogue.autoApply && !catalogue.autoCleanup)
         #expect(ExclusionPreferences().global.effectiveRules.isEmpty)
         for group in catalogue.groups where group.policy != .manual {
@@ -95,6 +95,76 @@ struct ExclusionPolicyTests {
                 customPatterns: ["/.*", "!/.git"]
             )
         }
+    }
+
+    @Test
+    func homeHiddenStateOptimisesCoveredHomePresetsAndKeepsAdditionalRules() throws {
+        let catalogue = try ExclusionCatalogue.load()
+        let selected: Set<String> = [
+            ExclusionCatalogue.homeHiddenGroupID, "cache", "runtime", "compiled", "web_generated",
+        ]
+        let policy = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: selected, disabledPresetPatterns: [], customPatterns: []
+        )
+        let coverage = ExclusionPresetCoverage(
+            catalogue: catalogue, selectedGroupIDs: selected, disabledPresetPatterns: [], customPatterns: []
+        )
+        let runtime = try #require(catalogue.groups.first { $0.id == "runtime" })
+        let compiled = try #require(catalogue.groups.first { $0.id == "compiled" })
+        let web = try #require(catalogue.groups.first { $0.id == "web_generated" })
+        #expect(coverage.coveredPatterns(in: runtime).count == runtime.patterns.count)
+        #expect(coverage.coveredPatterns(in: compiled).count == 14)
+        #expect(coverage.coveredPatterns(in: web).isEmpty)
+        let sensitive = try #require(catalogue.groups.first { $0.id == "sensitive" })
+        #expect(coverage.coveredPatterns(in: sensitive).count == sensitive.patterns.count)
+        #expect(policy.rules(homeRootConfirmed: true).filter { $0.scope == .home }.map(\.pattern) == [
+            "/go/pkg/mod", "/go/pkg/sumdb", "/.*", "!/.git",
+        ])
+        #expect(policy.rules(homeRootConfirmed: false).map(\.pattern) == web.patterns)
+        #expect(Set(policy.selectedGroupIDs) == selected)
+        let matcher = try ExclusionMatcher(rules: policy.rules(homeRootConfirmed: true))
+        #expect(matcher.match(relativePath: ".mutagen").excludedRule != nil)
+        #expect(matcher.match(relativePath: "go/pkg/mod").excludedRule != nil)
+        #expect(matcher.match(relativePath: ".git").excludedRule == nil)
+        #expect(matcher.match(relativePath: "project/.gitignore").excludedRule == nil)
+    }
+
+    @Test
+    func selectAllKeepsOnlyAdditionalRulesAndManualGroupsExcluded() throws {
+        let catalogue = try ExclusionCatalogue.load()
+        #expect(catalogue.selectableGroupIDs.count == 23)
+        #expect(!catalogue.selectableGroupIDs.contains("local_secrets_and_state"))
+        let policy = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: catalogue.selectableGroupIDs,
+            disabledPresetPatterns: [], customPatterns: []
+        )
+        #expect(policy.effectiveRules.filter { $0.scope == .home }.map(\.pattern) == [
+            "/go/pkg/mod", "/go/pkg/sumdb", "/.*", "!/.git",
+        ])
+        #expect(policy.effectiveRules.filter { $0.scope == .tree }.count == 73)
+    }
+
+    @Test
+    func literalParentsAndCustomNegationsPreserveMeaning() throws {
+        let catalogue = try ExclusionCatalogue.load()
+        let groups: Set = ["agent_history", "ai_tool_state"]
+        let policy = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: groups, disabledPresetPatterns: [], customPatterns: []
+        )
+        #expect(!policy.effectiveRules.contains { $0.pattern == "/.codex/sessions" })
+        #expect(policy.effectiveRules.contains { $0.pattern == "/.local/share/opencode/log" })
+        let overridden = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: groups, disabledPresetPatterns: ["/.codex"], customPatterns: []
+        )
+        #expect(overridden.effectiveRules.contains { $0.pattern == "/.codex/sessions" })
+        let withNegation = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: groups.union([ExclusionCatalogue.homeHiddenGroupID]),
+            disabledPresetPatterns: [], customPatterns: ["!/.codex"]
+        )
+        let matcher = try ExclusionMatcher(rules: withNegation.rules(homeRootConfirmed: true))
+        #expect(matcher.match(relativePath: ".codex").excludedRule == nil)
+        #expect(matcher.match(relativePath: ".codex/sessions").excludedRule != nil)
+        #expect(withNegation.effectiveRules.last?.pattern == "!/.codex")
     }
 
     @Test
