@@ -6,9 +6,9 @@ struct ExclusionPolicyTests {
     @Test
     func catalogueAndFrozenPolicies() throws {
         let catalogue = try ExclusionCatalogue.load()
-        #expect(catalogue.groups.count == 23)
-        #expect(catalogue.groups.reduce(0) { $0 + $1.patterns.count } == 259)
-        #expect(catalogue.version == 2)
+        #expect(catalogue.groups.count == 24)
+        #expect(catalogue.groups.reduce(0) { $0 + $1.patterns.count } == 261)
+        #expect(catalogue.version == 3)
         #expect(!catalogue.autoApply && !catalogue.autoCleanup)
         #expect(ExclusionPreferences().global.effectiveRules.isEmpty)
         for group in catalogue.groups where group.policy != .manual {
@@ -60,6 +60,41 @@ struct ExclusionPolicyTests {
         #expect(matcher.match(relativePath: ".opencode").excludedRule != nil)
         #expect(matcher.match(relativePath: "project/.codex").excludedRule == nil)
         #expect(matcher.match(relativePath: "project/.claude").excludedRule == nil)
+    }
+
+    @Test
+    func homeHiddenPairRequiresHomeScopeAndPreservesGit() throws {
+        let catalogue = try ExclusionCatalogue.load()
+        let policy = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: [ExclusionCatalogue.homeHiddenGroupID],
+            disabledPresetPatterns: [], customPatterns: []
+        )
+        #expect(policy.effectiveRules.map(\.pattern) == ["/.*", "!/.git"])
+        #expect(policy.rules(homeRootConfirmed: false).isEmpty)
+        let matcher = try ExclusionMatcher(rules: policy.rules(homeRootConfirmed: true))
+        #expect(matcher.match(relativePath: ".local").excludedRule == 0)
+        #expect(matcher.match(relativePath: ".codex").excludedRule == 0)
+        #expect(matcher.match(relativePath: ".git").excludedRule == nil)
+        #expect(matcher.match(relativePath: "repo/.github").excludedRule == nil)
+        #expect(matcher.match(relativePath: "repo/.gitignore").excludedRule == nil)
+        #expect(matcher.match(relativePath: "repo/source.swift").excludedRule == nil)
+        for rules in [["/.*"], ["!/.git"], ["!/.git", "/.*"], ["/.*", "node_modules", "!/.git"]] {
+            #expect(throws: ExclusionError.self) { try ExclusionPattern.compile(rules) }
+        }
+        #expect(throws: ExclusionError.self) { try ExclusionPattern("/.*") }
+        #expect(throws: ExclusionError.self) { try ExclusionPattern("!/.git") }
+        #expect(throws: ExclusionError.self) {
+            try ExclusionPolicy.resolve(
+                catalogue: catalogue, selectedGroupIDs: [ExclusionCatalogue.homeHiddenGroupID],
+                disabledPresetPatterns: ["!/.git"], customPatterns: []
+            )
+        }
+        #expect(throws: ExclusionError.self) {
+            try ExclusionPolicy.resolve(
+                catalogue: catalogue, selectedGroupIDs: [], disabledPresetPatterns: [],
+                customPatterns: ["/.*", "!/.git"]
+            )
+        }
     }
 
     @Test

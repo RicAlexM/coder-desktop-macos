@@ -3,6 +3,8 @@ import Foundation
 public struct ExclusionCatalogue: Codable, Sendable {
     public enum Policy: String, Codable, Sendable { case recommended, review, manual }
 
+    public static let homeHiddenGroupID = "home_hidden_state"
+
     public struct Group: Codable, Identifiable, Sendable {
         public let id: String
         public let scope: ExclusionScope
@@ -64,7 +66,7 @@ public struct ExclusionPolicy: Codable, Equatable, Sendable {
     public let effectiveRules: [ExclusionRule]
 
     public static let empty = Self(
-        catalogueVersion: 2, selectedGroupIDs: [], disabledPresetPatterns: [], customPatterns: [], effectiveRules: []
+        catalogueVersion: 3, selectedGroupIDs: [], disabledPresetPatterns: [], customPatterns: [], effectiveRules: []
     )
 
     public static func resolve(
@@ -77,8 +79,15 @@ public struct ExclusionPolicy: Codable, Equatable, Sendable {
         var rules: [ExclusionRule] = []
         var seen = Set<String>()
         for group in selected {
+            if group.id == ExclusionCatalogue.homeHiddenGroupID {
+                guard group.scope == .home, group.patterns == ExclusionPattern.homeHiddenPair,
+                      disabledPresetPatterns.isDisjoint(with: group.patterns)
+                else { throw ExclusionError.invalidGroup }
+            }
             for pattern in group.patterns where !disabledPresetPatterns.contains(pattern) {
-                _ = try ExclusionPattern(pattern)
+                guard !ExclusionPattern.homeHiddenPair.contains(pattern) ||
+                    group.id == ExclusionCatalogue.homeHiddenGroupID
+                else { throw ExclusionError.invalidGroup }
                 if seen.insert(pattern).inserted {
                     rules.append(.init(pattern: pattern, groupID: group.id, reason: group.note, scope: group.scope))
                 }
@@ -88,6 +97,7 @@ public struct ExclusionPolicy: Codable, Equatable, Sendable {
             _ = try ExclusionPattern(pattern)
             rules.append(.init(pattern: pattern))
         }
+        _ = try ExclusionMatcher(rules: rules)
         return Self(
             catalogueVersion: catalogue.version, selectedGroupIDs: selected.map(\.id),
             disabledPresetPatterns: disabledPresetPatterns, customPatterns: customPatterns, effectiveRules: rules

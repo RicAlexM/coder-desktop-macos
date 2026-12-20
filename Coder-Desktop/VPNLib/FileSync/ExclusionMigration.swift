@@ -94,9 +94,7 @@ public extension MutagenDaemon {
         do {
             try ExclusionRoot.validate(alpha)
             try ExclusionRoot.validate(beta)
-            for pattern in patterns {
-                _ = try ExclusionPattern(pattern)
-            }
+            _ = try ExclusionPattern.compile(patterns)
         } catch { throw .sessionUpdateFailure(error.localizedDescription) }
     }
 

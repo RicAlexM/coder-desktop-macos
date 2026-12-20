@@ -181,6 +181,43 @@ extension FileSyncDaemonTests {
         try await daemon.deleteSessions(ids: [id])
     }
 
+    @Test(arguments: [false, true])
+    func homeHiddenPresetKeepsNestedProjectFiles(syncsVCS: Bool) async throws {
+        let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
+        let alpha = mutagenAlphaDirectory
+        let beta = mutagenBetaDirectory
+        for (root, contents) in [(alpha, "local"), (beta, "remote")] {
+            try FileManager.default.createDirectory(
+                at: root.appending(path: ".local"), withIntermediateDirectories: true
+            )
+            try Data(contents.utf8).write(to: root.appending(path: ".local/sentinel"))
+        }
+        for path in [".git", "project/.git", "project/.github"] {
+            try FileManager.default.createDirectory(at: alpha.appending(path: path), withIntermediateDirectories: true)
+        }
+        for path in [".git/HEAD", "project/.git/HEAD", "project/.github/workflow", "project/.gitignore"] {
+            try Data("normal".utf8).write(to: alpha.appending(path: path))
+        }
+        try await daemon.createSession(arg: .init(
+            alpha: .init(path: alpha.path(), protocolKind: .local),
+            beta: .init(path: beta.path(), protocolKind: .local),
+            syncsVCSMetadata: syncsVCS, exclusionPatterns: ["/.*", "!/.git"]
+        ))
+        #expect(await eventually(timeout: .seconds(10), interval: .milliseconds(200)) { @MainActor in
+            await daemon.refreshSessions()
+            guard let session = daemon.sessionState.first, case .ok = session.status else { return false }
+            return session.endpointsConnected &&
+                FileManager.default.fileExists(atPath: beta.appending(path: "project/.github/workflow").path())
+        })
+        #expect(try Data(contentsOf: beta.appending(path: "project/.gitignore")) == Data("normal".utf8))
+        for path in [".git/HEAD", "project/.git/HEAD"] {
+            #expect(FileManager.default.fileExists(atPath: beta.appending(path: path).path()) == syncsVCS)
+        }
+        #expect(try Data(contentsOf: alpha.appending(path: ".local/sentinel")) == Data("local".utf8))
+        #expect(try Data(contentsOf: beta.appending(path: ".local/sentinel")) == Data("remote".utf8))
+        try await daemon.deleteSessions(ids: daemon.sessionState.map(\.id))
+    }
+
     private func modificationDate(_ url: URL) throws -> Date? {
         try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }

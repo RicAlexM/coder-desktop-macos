@@ -8,7 +8,14 @@ public struct ExclusionPattern: Sendable {
     private let leafMatch: Bool
     private let expression: NSRegularExpression
 
+    static let homeHiddenPair = ["/.*", "!/.git"]
+
     public init(_ pattern: String) throws {
+        try self.init(pattern, allowingHomeHiddenPair: false)
+    }
+
+    private init(_ pattern: String, allowingHomeHiddenPair: Bool) throws {
+        let isHomeHiddenRule = allowingHomeHiddenPair && Self.homeHiddenPair.contains(pattern)
         self.pattern = pattern
         negated = pattern.hasPrefix("!")
         var body = negated ? String(pattern.dropFirst()) : pattern
@@ -18,8 +25,8 @@ public struct ExclusionPattern: Sendable {
         guard !body.isEmpty, !body.hasSuffix("/"), !body.hasPrefix("!"),
               body.rangeOfCharacter(from: .controlCharacters) == nil,
               body.rangeOfCharacter(from: CharacterSet(charactersIn: "[]{}\\")) == nil,
-              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && $0 != ".git" }),
-              body.contains(where: { !"*?./ ".contains($0) }),
+              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && ($0 != ".git" || isHomeHiddenRule) }),
+              isHomeHiddenRule || body.contains(where: { !"*?./ ".contains($0) }),
               components.last != "**", components.allSatisfy({ !$0.contains("**") || $0 == "**" })
         else { throw ExclusionError.invalidPattern(pattern) }
         leafMatch = !absolute && components.count == 1
@@ -43,6 +50,18 @@ public struct ExclusionPattern: Sendable {
         expression = try NSRegularExpression(pattern: regex + "$")
     }
 
+    /// Broad home-hidden matching is accepted only as the exact ordered pair with its Git exception.
+    static func compile(_ patterns: [String]) throws -> [Self] {
+        let reserved = patterns.filter { homeHiddenPair.contains($0) }
+        if !reserved.isEmpty {
+            guard reserved == homeHiddenPair,
+                  let start = patterns.firstIndex(of: homeHiddenPair[0]),
+                  patterns.indices.contains(start + 1), patterns[start + 1] == homeHiddenPair[1]
+            else { throw ExclusionError.invalidGroup }
+        }
+        return try patterns.map { try Self($0, allowingHomeHiddenPair: !reserved.isEmpty) }
+    }
+
     public func matches(_ relativePath: String) -> Bool {
         let path = leafMatch ? relativePath.split(separator: "/").last.map(String.init) ?? "" : relativePath
         return expression.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil
@@ -53,7 +72,11 @@ public struct ExclusionMatcher: Sendable {
     private let patterns: [ExclusionPattern]
 
     public init(rules: [ExclusionRule]) throws {
-        patterns = try rules.map { try ExclusionPattern($0.pattern) }
+        guard rules.allSatisfy({ rule in
+            !ExclusionPattern.homeHiddenPair.contains(rule.pattern) ||
+                (rule.scope == .home && rule.groupID == ExclusionCatalogue.homeHiddenGroupID)
+        }) else { throw ExclusionError.invalidGroup }
+        patterns = try ExclusionPattern.compile(rules.map(\.pattern))
     }
 
     /// The last matching rule wins. Callers must not descend into an excluded parent to unignore a child.

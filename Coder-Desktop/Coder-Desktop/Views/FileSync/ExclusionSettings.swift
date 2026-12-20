@@ -157,7 +157,7 @@ struct ExclusionPolicyEditor: View {
             Text(group.note).font(.caption).foregroundStyle(.secondary)
             DisclosureGroup("Patterns") {
                 ForEach(group.patterns, id: \.self) { pattern in
-                    if group.policy == .manual {
+                    if group.policy == .manual || group.id == ExclusionCatalogue.homeHiddenGroupID {
                         Text(pattern).font(.caption.monospaced()).textSelection(.enabled)
                     } else {
                         Toggle(pattern, isOn: Binding(

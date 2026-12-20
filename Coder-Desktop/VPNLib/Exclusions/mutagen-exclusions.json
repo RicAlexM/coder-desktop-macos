@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "syntax": "mutagen",
   "autoApply": false,
   "autoCleanup": false,
@@ -292,6 +292,16 @@
         "/.codeium",
         "/.aider",
         "/.kiro"
+      ]
+    },
+    {
+      "scope": "home",
+      "id": "home_hidden_state",
+      "policy": "review",
+      "note": "Exclude dot-prefixed home state for code-sharing workspaces. The paired Git exception preserves the existing VCS setting; nested project dotfiles remain eligible. Existing copies are retained.",
+      "patterns": [
+        "/.*",
+        "!/.git"
       ]
     },
     {
