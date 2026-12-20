@@ -27,12 +27,34 @@ keychain_password="$(openssl rand -hex 32)"
 security create-keychain -p "$keychain_password" "$keychain"
 security set-keychain-settings -lut 7200 "$keychain"
 security unlock-keychain -p "$keychain_password" "$keychain"
+# Make Apple's current signing intermediate available to this isolated runner
+# keychain. It chains to the built-in Apple Root CA; never override trust.
+curl --fail --location --silent --show-error \
+    https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$temp_dir/DeveloperIDG2CA.cer"
+echo "f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a  $temp_dir/DeveloperIDG2CA.cer" | shasum -a 256 -c -
+security import "$temp_dir/DeveloperIDG2CA.cer" -k "$keychain"
+security list-keychains -d user -s "$keychain"
+
 security import "$temp_dir/application.p12" -k "$keychain" -P "$APPLE_APPLICATION_P12_PASSWORD" -T /usr/bin/codesign
 security import "$temp_dir/installer.p12" -k "$keychain" -P "$APPLE_INSTALLER_P12_PASSWORD" -T /usr/bin/productsign
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
-application_id="$(security find-identity -v -p codesigning "$keychain" | awk -v team="$TEAM" '/Developer ID Application/ && index($0, "("team")") {print $2}')"
-installer_id="$(security find-identity -v -p basic "$keychain" | awk -v team="$TEAM" '/Developer ID Installer/ && index($0, "("team")") {print $2}')"
-[[ "$application_id" =~ ^[0-9A-Fa-f]{40}$ && "$installer_id" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo "Expected one valid Developer ID Application and Installer identity for team $TEAM" >&2; exit 1; }
+# The certificate subject OU, rather than a display-name suffix, identifies
+# the developer team. Both certificates must belong to the fork's team.
+for type in Application Installer; do
+    subject="$(security find-certificate -c "Developer ID $type" -p "$keychain" | /usr/bin/openssl x509 -noout -subject -nameopt RFC2253)"
+    if ! printf '%s\n' "$subject" | grep -Eq "(^|,)OU=$TEAM(,|$)"; then
+        echo "Developer ID $type certificate belongs to a different team: $subject" >&2
+        exit 1
+    fi
+done
+application_id="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ {print $2}')"
+installer_id="$(security find-identity -v -p basic "$keychain" | awk '/Developer ID Installer/ {print $2}')"
+if [[ ! "$application_id" =~ ^[0-9A-Fa-f]{40}$ || ! "$installer_id" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+    echo "Expected one valid Developer ID Application and Installer identity." >&2
+    security find-identity -p basic "$keychain"
+    security find-identity -p codesigning "$keychain"
+    exit 1
+fi
 unset APPLE_APPLICATION_P12 APPLE_INSTALLER_P12 APPLE_APPLICATION_P12_PASSWORD APPLE_INSTALLER_P12_PASSWORD APPLE_APP_PROFILE APPLE_VPN_PROFILE APPLE_NOTARY_KEY SPARKLE_PRIVATE_KEY
 for kind in app vpn; do
     security cms -D -i "$temp_dir/$kind.provisionprofile" > "$temp_dir/$kind.profile.plist"
@@ -56,6 +78,7 @@ SYSEXT="$APP/Contents/Library/SystemExtensions/$ID.VPN.systemextension"
 SPARKLE="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" == "$ID" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")" == "$BUILD_VERSION" ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CommitHash' "$APP/Contents/Info.plist")" == "${SOURCE_COMMIT:0:7}" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :ForkReleaseVersion' "$APP/Contents/Info.plist")" == "${RELEASE_TAG#v}" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP/Contents/Info.plist")" == "$SPARKLE_PUBLIC_KEY" ]]
 cp "$temp_dir/app.provisionprofile" "$APP/Contents/embedded.provisionprofile"

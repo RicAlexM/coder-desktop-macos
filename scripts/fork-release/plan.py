@@ -53,6 +53,38 @@ def choose(upstream, fork, tags, manual):
     return parent, revision, tag
 
 
+def recovery_commit(run_id, current_commit):
+    """Only reuse this repository's own successful, verified release build."""
+    if not re.fullmatch(r"[1-9][0-9]*", run_id):
+        raise ValueError("Recovery run ID must be numeric")
+    run = json.loads(command("gh", "api", f"repos/{FORK}/actions/runs/{run_id}"))
+    workflow = json.loads(command("gh", "api", f"repos/{FORK}/actions/workflows/fork-release.yml"))
+    if (run["workflow_id"] != workflow["id"] or run["head_branch"] != "main"
+            or run["status"] != "completed" or run["event"] not in ("schedule", "workflow_dispatch")):
+        raise ValueError("Recovery requires a completed fork release workflow on main")
+    source = run["head_sha"]
+    if subprocess.run(["git", "merge-base", "--is-ancestor", source, current_commit]).returncode:
+        raise ValueError("Recovery commit is not in fork main history")
+    # A signing-only repair may change the workflow or signing scripts, never
+    # the application and build inputs that produced the reusable artifact.
+    build_inputs = [
+        "Coder-Desktop", "Makefile", "mise.toml", "mise.lock", "scripts/build.sh",
+        "scripts/version.sh", "scripts/fork-release/configure.py",
+    ]
+    if subprocess.run(["git", "diff", "--quiet", source, current_commit, "--", *build_inputs]).returncode:
+        raise ValueError("Application or build inputs changed; rebuild the release")
+    jobs = json.loads(command("gh", "api", f"repos/{FORK}/actions/runs/{run_id}/jobs?per_page=100"))["jobs"]
+    successful = {job["name"] for job in jobs if job["conclusion"] == "success"}
+    required = {"build", "ci / test", "ci / fmt", "ci / lint",
+                "codeql / Analyze (swift)", "codeql / Analyze (actions)"}
+    if not required <= successful:
+        raise ValueError(f"Recovery run lacks successful checks: {sorted(required - successful)}")
+    artifacts = json.loads(command("gh", "api", f"repos/{FORK}/actions/runs/{run_id}/artifacts"))["artifacts"]
+    if len([item for item in artifacts if item["name"] == "unsigned-fork" and not item["expired"]]) != 1:
+        raise ValueError("Recovery run has no unique retained unsigned archive")
+    return source
+
+
 def main():
     fork = releases(FORK)
     tags = set(command("git", "tag", "--list").splitlines())
@@ -62,6 +94,9 @@ def main():
         return
     parent, revision, tag = selected
     commit = command("git", "rev-parse", "HEAD")
+    recovery_run = os.environ.get("RECOVERY_RUN_ID", "")
+    if recovery_run:
+        commit = recovery_commit(recovery_run, commit)
     subprocess.run([
         "git", "fetch", "--no-tags", f"https://github.com/{UPSTREAM}.git",
         f"refs/tags/{parent}:refs/upstream-release/{parent}",
@@ -80,6 +115,7 @@ def main():
     # Keep the internal build number above previous development builds.
     outputs = {
         "release": "true", "tag": tag, "parent": parent, "commit": commit,
+        "recovery_run": recovery_run,
         "version": tag[1:], "build": f"{parent[1:]}.{10000 + revision}",
         "latest": str(parent == max(
             [parent, *(m[1] for t in {r["tag_name"] for r in fork if not r["draft"]}

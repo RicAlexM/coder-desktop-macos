@@ -9,6 +9,10 @@ on:
         description: 'Publish the next revision for the current upstream release'
         type: boolean
         default: false
+      source_run:
+        description: Retained successful build run ID for a signing-only recovery
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -21,6 +25,9 @@ jobs:
   plan:
     if: github.repository == 'RicAlexM/coder-desktop-macos' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.FORK_RELEASE_ENABLED == 'true')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       release: ${{ steps.plan.outputs.release }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -29,6 +36,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       build: ${{ steps.plan.outputs.build }}
       latest: ${{ steps.plan.outputs.latest }}
+      recovery_run: ${{ steps.plan.outputs.recovery_run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,20 +47,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_MODE: ${{ inputs.revision && 'revision' || 'automatic' }}
+          RECOVERY_RUN_ID: ${{ inputs.source_run }}
         run: |
           python3 -B scripts/fork-release/test_plan.py
           python3 scripts/fork-release/plan.py
 
   ci:
     needs: plan
-    if: needs.plan.outputs.release == 'true'
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.recovery_run == ''
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
 
   codeql:
     needs: plan
-    if: needs.plan.outputs.release == 'true'
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.recovery_run == ''
     uses: ./.github/workflows/codeql-fork.yml
     permissions:
       contents: read
@@ -61,7 +70,7 @@ jobs:
 
   build:
     needs: plan
-    if: needs.plan.outputs.release == 'true'
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.recovery_run == ''
     runs-on: macos-26
     timeout-minutes: 55
     steps:
@@ -101,6 +110,14 @@ jobs:
 
   sign:
     needs: [plan, ci, codeql, build]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+          ((needs.plan.outputs.recovery_run != '' && needs.ci.result == 'skipped' &&
+            needs.codeql.result == 'skipped' && needs.build.result == 'skipped') ||
+           (needs.ci.result == 'success' && needs.codeql.result == 'success' && needs.build.result == 'success')) }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: macos-26
     timeout-minutes: 75
     environment: fork-release
@@ -112,9 +129,17 @@ jobs:
         with:
           xcode-version: '26.4.1'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.plan.outputs.recovery_run == ''
         with:
           name: unsigned-fork
           path: ${{ runner.temp }}/unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.plan.outputs.recovery_run != ''
+        with:
+          name: unsigned-fork
+          path: ${{ runner.temp }}/unsigned
+          run-id: ${{ needs.plan.outputs.recovery_run }}
+          github-token: ${{ github.token }}
       - name: Validate the preserved universal archive
         run: |
           mkdir -p "$RUNNER_TEMP/app"
@@ -131,6 +156,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           BUILD_VERSION: ${{ needs.plan.outputs.build }}
+          SOURCE_COMMIT: ${{ needs.plan.outputs.commit }}
           APPLE_APPLICATION_P12: ${{ secrets.APPLE_APPLICATION_P12 }}
           APPLE_APPLICATION_P12_PASSWORD: ${{ secrets.APPLE_APPLICATION_P12_PASSWORD }}
           APPLE_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12 }}
