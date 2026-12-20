@@ -76,7 +76,7 @@ jobs:
           DEPENDENCY_HASH: ${{ hashFiles('Coder-Desktop/Package.resolved', 'Coder-Desktop/Proto/**', 'Coder-Desktop/project.yml', 'Makefile', 'mise.toml', 'mise.lock') }}
         run: |
           toolchain=$( { sw_vers -buildVersion; xcodebuild -version; xcrun swiftc --version; } | shasum -a 256 | cut -c1-16 )
-          echo "key=swift-compiled-intel-arm64-v1-$toolchain-$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+          echo "key=swift-compiled-intel-x86_64-v1-$toolchain-$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled Swift package cache
         if: matrix.language == 'swift'
@@ -106,10 +106,10 @@ jobs:
             -scmProvider system -packageAuthorizationProvider netrc
 
       # Build the dependencies on the Intel host before enabling tracing.
-      # Both builds target ARM64, with native x86-64 build-time plug-ins.
+      # Target Intel for both builds so Swift package plug-ins and protoc are executable.
       - name: Prepare native build dependencies
         if: matrix.language == 'swift'
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: |
           xcodebuild \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
@@ -121,7 +121,7 @@ jobs:
             -scmProvider system -packageAuthorizationProvider netrc \
             -skipMacroValidation -skipPackagePluginValidation \
             -jobs 3 -showBuildTimingSummary \
-            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
             build
           # Invalidate every intermediate target in our Xcode project, retaining Swift package products.
@@ -160,7 +160,7 @@ jobs:
           ram: ${{ matrix.language == 'swift' && '6144' || '' }}
           threads: ${{ matrix.language == 'swift' && '2' || '' }}
 
-      # Trace the ARM64 application build on the Intel runner without Rosetta.
+      # Trace the native Intel application build without Rosetta.
       - name: Build Coder Desktop for Swift analysis
         if: matrix.language == 'swift'
         shell: bash
@@ -179,7 +179,7 @@ jobs:
             -skipMacroValidation \
             -skipPackagePluginValidation \
             -jobs 2 -showBuildTimingSummary \
-            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
             build
 
