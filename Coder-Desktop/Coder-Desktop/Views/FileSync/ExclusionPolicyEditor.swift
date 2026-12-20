@@ -214,6 +214,12 @@ extension ExclusionPolicyEditor {
                     groups.removeAll()
                 }.disabled(groups.isEmpty)
             }.padding(.horizontal, 8)
+            Text("Home root only targets entries at the workspace home root. " +
+                "Folder and subfolders applies at any depth in the synced folder.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(broad + other) { group in
@@ -254,7 +260,7 @@ extension ExclusionPolicyEditor {
                         systemImage: "checkmark.circle"
                     ).font(.caption).foregroundStyle(.secondary)
                 } else {
-                    let scope = group.scope == .tree ? "All folders" : "Home only"
+                    let scope = group.scope == .tree ? "Folder and subfolders" : "Home root only"
                     Text("\(group.policy.rawValue.capitalized) · \(scope) · " +
                         "\(group.patterns.count) \(group.patterns.count == 1 ? "pattern" : "patterns")")
                         .font(.caption).foregroundStyle(.secondary)

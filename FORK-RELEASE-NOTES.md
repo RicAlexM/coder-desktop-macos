@@ -3,8 +3,9 @@
 - Automatically remove disconnected VPN services from the replaced upstream
   Coder installation and normalize the replacement profile to **Coder** when
   that name is available.
-- Clarify which exclusion presets apply across all folders and only show
-  selected or covered patterns as enabled. Optimize narrower rules covered by
+- Distinguish workspace home-root presets from recursive presets covering a
+  synced folder and its subfolders. Only show selected or covered patterns as
+  enabled. Optimize narrower rules covered by
   selected tree-wide presets.
 - Allow an exclusion migration when every reported scan problem is under a
   reviewed new exclusion (for example, absolute links in `.codex/tmp`). Keep
