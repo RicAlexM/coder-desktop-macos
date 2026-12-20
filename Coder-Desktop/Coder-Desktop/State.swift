@@ -80,13 +80,14 @@ class AppState: ObservableObject {
         }
     }
 
-    /// Lowercase schemes of app links the user chose to open without confirmation.
-    @Published var trustedAppSchemes: Set<String> = Set(
-        UserDefaults.standard.stringArray(forKey: Keys.trustedAppSchemes) ?? []
-    ) {
-        didSet {
-            guard persistent else { return }
-            UserDefaults.standard.set(Array(trustedAppSchemes), forKey: Keys.trustedAppSchemes)
+    /// Lowercase schemes explicitly approved by the user and stored in the Keychain.
+    @Published private(set) var trustedAppSchemes: Set<String>
+
+    func trustAppScheme(_ scheme: String) {
+        do {
+            trustedAppSchemes = try trustedAppSchemeStore.approving(scheme, in: trustedAppSchemes)
+        } catch {
+            logger.error("Failed to save app link approval to the Keychain.")
         }
     }
 
@@ -114,6 +115,7 @@ class AppState: ObservableObject {
     }
 
     private let keychain: Keychain
+    private let trustedAppSchemeStore: TrustedAppSchemeStore
     private let persistent: Bool
 
     private let onChange: ((NETunnelProviderProtocol?) -> Void)?
@@ -131,7 +133,17 @@ class AppState: ObservableObject {
         dangerousDisableCoderSignatureValidation = persistent
             ? UserDefaults.standard.bool(forKey: Keys.dangerousDisableCoderSignatureValidation)
             : false
-        keychain = Keychain(service: Bundle.main.bundleIdentifier!)
+        let keychain = Keychain(service: Bundle.main.bundleIdentifier!)
+        self.keychain = keychain
+        let trustStore = persistent
+            ? TrustedAppSchemeStore(keychain: keychain, key: Keys.trustedAppSchemes)
+            : TrustedAppSchemeStore(readData: { nil }, writeData: { _ in })
+        trustedAppSchemeStore = trustStore
+        _trustedAppSchemes = Published(initialValue: trustStore.load())
+        if persistent {
+            // Re-confirm preferences from older versions instead of trusting an editable allowlist.
+            UserDefaults.standard.removeObject(forKey: Keys.trustedAppSchemes)
+        }
         _exclusionPreferences = Published(initialValue: persistent ? UserDefaults.standard.data(
             forKey: Keys.exclusionPreferences
         ).flatMap { try? JSONDecoder().decode(ExclusionPreferences.self, from: $0) } ?? .init() : .init())

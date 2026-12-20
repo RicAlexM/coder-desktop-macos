@@ -71,7 +71,7 @@ struct WorkspaceAppIcon: View {
         dismiss()
         if alert.runModal() == .alertFirstButtonReturn {
             if dontAskAgain.state == .on {
-                state.trustedAppSchemes.insert(scheme)
+                state.trustAppScheme(scheme)
             }
             openURL(app.url)
         }
