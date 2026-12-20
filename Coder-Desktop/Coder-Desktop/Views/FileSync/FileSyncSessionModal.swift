@@ -22,6 +22,8 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     @State private var metadataReview: GitMetadataPreflight?
     @State private var metadataCheckError: String?
     @State private var reviewedExclusions: [String]?
+    @State private var reviewedExclusionPolicy: ExclusionPolicy?
+    @State private var reviewedHomeConfirmed: Bool?
     @State private var reviewingExclusions = false
     @State private var migrationConfirmation = false
     @State private var migrationApproved = false
@@ -176,16 +178,20 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
             )
         }
         .sheet(isPresented: $reviewingExclusions) {
-            ExclusionFolderReview(
-                policy: exclusionPolicy, localPath: localPath, remotePath: remotePath,
-                currentPatterns: currentExclusions, otherPatterns: existingSession?.otherExclusionPatterns ?? [],
-                workspaceName: selectedAgent?.wsName ?? "Workspace",
-                saveWorkspacePolicy: { policy in
-                    if let id = selectedAgent?.wsID {
-                        appState.exclusionPreferences.workspaceOverrides[id.uuidString] = policy
+            ExclusionPolicyEditor(
+                policy: reviewedExclusionPolicy ?? exclusionPolicy,
+                destination: .folder(.init(
+                    localPath: localPath, remotePath: remotePath,
+                    workspaceName: selectedAgent?.wsName ?? "Workspace",
+                    currentPatterns: currentExclusions, otherPatterns: existingSession?.otherExclusionPatterns ?? [],
+                    homeConfirmed: reviewedHomeConfirmed ?? hasPreviouslyConfirmedHome,
+                    accept: { policy, homeConfirmed, rules in
+                        reviewedExclusionPolicy = policy
+                        reviewedHomeConfirmed = homeConfirmed
+                        reviewedExclusions = rules
+                        migrationApproved = false
                     }
-                },
-                accept: { rules in reviewedExclusions = rules; migrationApproved = false }
+                ))
             )
         }
         .sheet(isPresented: $pickingRemote) {
@@ -194,7 +200,14 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
         }
     }
 
+    private var hasPreviouslyConfirmedHome: Bool {
+        guard let agent = selectedAgent, endpointsAreUnchanged(for: agent) else { return false }
+        return currentExclusions.contains("/.*") && currentExclusions.contains("!/.git")
+    }
+
     private func resetExclusionReview() {
+        reviewedExclusionPolicy = nil
+        reviewedHomeConfirmed = nil
         reviewedExclusions = nil
         migrationApproved = false
     }
