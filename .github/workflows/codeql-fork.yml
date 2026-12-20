@@ -21,7 +21,7 @@ jobs:
     if: github.repository == 'RicAlexM/coder-desktop-macos'
     name: Analyze (${{ matrix.language }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 35
     env:
       GIT_TERMINAL_PROMPT: "0"
     permissions:
@@ -105,11 +105,24 @@ jobs:
             -disableAutomaticPackageResolution \
             -scmProvider system -packageAuthorizationProvider netrc
 
-      # Build the dependencies on the Intel host before enabling tracing.
-      # Target Intel for both builds so Swift package plug-ins and protoc are executable.
-      - name: Prepare native build dependencies
+      - name: Check cached protocol bindings
         if: matrix.language == 'swift'
-        timeout-minutes: 25
+        id: cached-proto
+        env:
+          CACHE_HIT: ${{ steps.swift-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$CACHE_HIT" == true ]] && python3 scripts/prepare-codeql-proto.py \
+            Coder-Desktop "$RUNNER_TEMP/codeql-deriveddata" --check; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The initial untraced build produces the package plug-in outputs on a cold cache.
+      # On subsequent runs the verified, dependency-keyed outputs are already available.
+      - name: Prepare native build dependencies
+        if: matrix.language == 'swift' && steps.cached-proto.outputs.ready != 'true'
+        timeout-minutes: 20
         run: |
           xcodebuild \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
@@ -124,9 +137,12 @@ jobs:
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
             build
-          # Invalidate every intermediate target in our Xcode project, retaining Swift package products.
+
+      - name: Invalidate first-party build products
+        if: matrix.language == 'swift'
+        run: |
+          # Always recompile first-party sources under CodeQL, even after a cache hit.
           project_intermediates="$RUNNER_TEMP/codeql-deriveddata/Build/Intermediates.noindex/Coder-Desktop.build"
-          test -d "$project_intermediates"
           rm -rf -- "$project_intermediates"
           # Remove first-party compiled products; the cache should retain dependencies and build metadata.
           products="$RUNNER_TEMP/codeql-deriveddata/Build/Products/Debug"
@@ -150,6 +166,11 @@ jobs:
             ${{ runner.temp }}/codeql-deriveddata/SDKExplicitPrecompiledModules
             ${{ runner.temp }}/codeql-deriveddata/info.plist
 
+      - name: Prepare protocol bindings for the traced build
+        if: matrix.language == 'swift'
+        run: |
+          python3 scripts/prepare-codeql-proto.py Coder-Desktop "$RUNNER_TEMP/codeql-deriveddata"
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
@@ -160,13 +181,14 @@ jobs:
           ram: ${{ matrix.language == 'swift' && '6144' || '' }}
           threads: ${{ matrix.language == 'swift' && '2' || '' }}
 
-      # Trace the native Intel application build without Rosetta.
+      # The generated Swift sources are included in the original Proto targets.
+      # No protobuf compiler or generator plug-in is built under the tracer.
       - name: Build Coder Desktop for Swift analysis
         if: matrix.language == 'swift'
         shell: bash
-        timeout-minutes: 20
+        timeout-minutes: 15
         env:
-          SWIFTPM_MAX_CONCURRENT_OPERATIONS: '2'
+          SWIFTPM_MAX_CONCURRENT_OPERATIONS: '3'
         run: |
           xcodebuild \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
@@ -178,7 +200,7 @@ jobs:
             -scmProvider system -packageAuthorizationProvider netrc \
             -skipMacroValidation \
             -skipPackagePluginValidation \
-            -jobs 2 -showBuildTimingSummary \
+            -jobs 3 -showBuildTimingSummary \
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
             build
@@ -211,6 +233,7 @@ jobs:
               "Coder-Desktop/CoderSDK",
               "Coder-Desktop/VPNLib",
               "Coder-Desktop/VPN",
+              "Coder-Desktop/Proto/Sources",
           ]
           tracked = subprocess.check_output(["git", "ls-files", "-z", "--", *app_targets]).decode().split("\0")
           expected = sorted(path for path in tracked if path.endswith(".swift"))
