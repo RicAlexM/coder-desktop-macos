@@ -31,18 +31,32 @@ enum About {
         return coder
     }
 
-    private static var version: NSString {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown"
-        let commitHash = Bundle.main.infoDictionary?["CommitHash"] as? String ?? "Unknown"
-        return "Version \(version) - \(commitHash)" as NSString
-    }
-
     @MainActor
     static func open() {
         appActivate()
         NSApp.orderFrontStandardAboutPanel(options: [
             .credits: credits,
-            .applicationVersion: version,
+            .applicationVersion: AppDisplayVersion.current,
+            .version: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
         ])
+    }
+}
+
+struct AboutCommands: Commands {
+    var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About Coder Desktop") { About.open() }
+        }
+    }
+}
+
+enum AppDisplayVersion {
+    static func label(info: [String: Any], fallback: String) -> String {
+        info["ForkReleaseVersion"] as? String ?? fallback
+    }
+
+    static var current: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        return label(info: info, fallback: info["CFBundleShortVersionString"] as? String ?? "Unknown")
     }
 }

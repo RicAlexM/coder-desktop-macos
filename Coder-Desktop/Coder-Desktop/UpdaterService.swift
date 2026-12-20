@@ -97,12 +97,21 @@ extension UpdaterService: SUVersionDisplay {
         andBundleDisplayVersion inOutBundleDisplayVersion: AutoreleasingUnsafeMutablePointer<NSString>,
         withBundleVersion bundleVersion: String
     ) -> String {
-        // Replace CFBundleShortVersionString with CFBundleVersion, as the
-        // latter shows build numbers.
-        inOutBundleDisplayVersion.pointee = bundleVersion as NSString
-        // This is already CFBundleVersion, as that's the only version in the
-        // appcast.
-        return update.displayVersionString
+        let installed = AppDisplayVersion.label(info: Bundle.main.infoDictionary ?? [:], fallback: bundleVersion)
+        let offered = update.displayVersionString
+        // A repaired release may keep its public revision while advancing the internal build.
+        if installed == offered, bundleVersion != update.versionString {
+            inOutBundleDisplayVersion.pointee = "\(installed) (\(bundleVersion))" as NSString
+            return "\(offered) (\(update.versionString))"
+        }
+        inOutBundleDisplayVersion.pointee = installed as NSString
+        return offered
+    }
+
+    nonisolated func formatBundleDisplayVersion(
+        _ bundleDisplayVersion: String, withBundleVersion _: String, matchingUpdate _: SUAppcastItem?
+    ) -> String {
+        AppDisplayVersion.label(info: Bundle.main.infoDictionary ?? [:], fallback: bundleDisplayVersion)
     }
 }
 

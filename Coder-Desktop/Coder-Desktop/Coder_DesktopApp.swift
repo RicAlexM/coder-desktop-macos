@@ -39,6 +39,7 @@ struct DesktopApp: App {
                 .showDockIconWhenOpen()
         }.handlesExternalEvents(matching: Set()) // Don't handle deep links
             .windowResizability(.contentSize)
+            .commands { AboutCommands() }
         SwiftUI.Settings {
             SettingsView<CoderVPNService>()
                 .environmentObject(appDelegate.vpn)
@@ -47,6 +48,7 @@ struct DesktopApp: App {
                 .showDockIconWhenOpen()
         }
         .windowResizability(.contentSize)
+        .commands { AboutCommands() }
         Window("Coder File Sync", id: Windows.fileSync.rawValue) {
             FileSyncConfig<CoderVPNService, MutagenDaemon>()
                 .environmentObject(appDelegate.state)
@@ -54,6 +56,7 @@ struct DesktopApp: App {
                 .environmentObject(appDelegate.vpn)
                 .showDockIconWhenOpen()
         }.handlesExternalEvents(matching: Set()) // Don't handle deep links
+            .commands { AboutCommands() }
     }
 }
 

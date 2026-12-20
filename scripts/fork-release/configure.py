@@ -71,7 +71,4 @@ replace(Path("Coder-Desktop/VPNLib/Validate.swift"),
         f'private static let xpcPeerTeamIdentifier = "{TEAM}"')
 replace(APP / "About.swift", 'https://github.com/coder/coder-desktop-macos',
         'https://github.com/RicAlexM/coder-desktop-macos')
-replace(APP / "About.swift", '["CFBundleShortVersionString"]', '["ForkReleaseVersion"]')
-replace(APP / "UpdaterService.swift", 'inOutBundleDisplayVersion.pointee = bundleVersion as NSString',
-        'inOutBundleDisplayVersion.pointee = (Bundle.main.object(forInfoDictionaryKey: "ForkReleaseVersion") as? String ?? bundleVersion) as NSString')
 replace(Path("scripts/build.sh"), '  -configuration "Release" \\', '  -configuration "Release" \\\n  -jobs 2 \\')

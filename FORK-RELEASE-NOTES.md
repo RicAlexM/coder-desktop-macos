@@ -39,7 +39,9 @@
   SonarQube, Trivy, Gitleaks, OSV and Semgrep security checks, and require successful
   checks against the release source commit before signing and publication.
 - Provide an Apple Developer ID signed and notarized universal installer and
-  fork-owned signed Sparkle updates.
+  fork-owned signed Sparkle updates. The About panel and update dialogs display
+  the public fork revision, with internal build numbers when needed to
+  distinguish updates carrying the same release label.
 
 ## Installation and migration
 
