@@ -87,16 +87,18 @@ struct ExclusionPolicyEditor: View {
     @Environment(\.dismiss) private var dismiss
     let policy: ExclusionPolicy
     let save: (ExclusionPolicy) -> Void
-    @State private var catalogue = try? ExclusionCatalogue.load()
+    private let catalogue: ExclusionCatalogue?
     @State private var groups: Set<String>
     @State private var disabledPatterns: Set<String>
     @State private var custom: String
-    @State private var changed = false
 
     init(policy: ExclusionPolicy, save: @escaping (ExclusionPolicy) -> Void) {
         self.policy = policy
         self.save = save
-        _groups = State(initialValue: Set(policy.selectedGroupIDs))
+        let catalogue = try? ExclusionCatalogue.load()
+        self.catalogue = catalogue
+        let savedGroups = Set(policy.selectedGroupIDs)
+        _groups = State(initialValue: savedGroups.intersection(catalogue?.selectableGroupIDs ?? savedGroups))
         _disabledPatterns = State(initialValue: policy.disabledPresetPatterns)
         _custom = State(initialValue: policy.customPatterns.joined(separator: "\n"))
     }
@@ -107,12 +109,6 @@ struct ExclusionPolicyEditor: View {
             Text("Choose presets and patterns. Home rules require confirmation in the folder editor.")
                 .foregroundStyle(.secondary)
             if let catalogue {
-                if catalogue.version != policy.catalogueVersion {
-                    Button("Review catalogue version \(catalogue.version)") {
-                        groups.formIntersection(catalogue.selectableGroupIDs)
-                        changed = true
-                    }
-                }
                 HSplitView {
                     presetPicker(catalogue).frame(minWidth: 310)
                     policyDetails.frame(minWidth: 340)
@@ -146,11 +142,9 @@ struct ExclusionPolicyEditor: View {
                 Spacer()
                 Button("Select all") {
                     groups = catalogue.selectableGroupIDs
-                    changed = true
                 }.disabled(groups == catalogue.selectableGroupIDs)
                 Button("Clear all") {
                     groups.removeAll()
-                    changed = true
                 }.disabled(groups.isEmpty)
             }.padding(.horizontal, 8)
             ScrollView {
@@ -177,8 +171,11 @@ struct ExclusionPolicyEditor: View {
                 Toggle(group.title, isOn: Binding(
                     get: { fullyCovered || groups.contains(group.id) },
                     set: { enabled in
-                        changed = true
-                        if enabled { groups.insert(group.id) } else { groups.remove(group.id) }
+                        if enabled {
+                            groups.insert(group.id)
+                        } else {
+                            groups.remove(group.id)
+                        }
                     }
                 )).font(.headline).disabled(fullyCovered)
                 if fullyCovered {
@@ -220,7 +217,6 @@ struct ExclusionPolicyEditor: View {
             Toggle(pattern, isOn: Binding(
                 get: { !disabledPatterns.contains(pattern) },
                 set: { enabled in
-                    changed = true
                     if enabled {
                         disabledPatterns.remove(pattern)
                     } else {
@@ -235,14 +231,12 @@ struct ExclusionPolicyEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Custom rules (one per line)").font(.headline)
             TextEditor(text: $custom).font(.body.monospaced()).frame(height: 100)
-                .border(.secondary.opacity(0.3)).onChange(of: custom) { _, _ in changed = true }
+                .border(.secondary.opacity(0.3))
             switch result {
             case let .success(updated):
-                let reviewingSavedRules = !changed && catalogue?.version != policy.catalogueVersion
-                let heading = reviewingSavedRules ? "Saved rules" : "Effective rules"
-                Text("\(heading) (\(updated.effectiveRules.count))").font(.headline)
-                if reviewingSavedRules {
-                    Text("Review the catalogue to optimise the saved rules.").font(.caption).foregroundStyle(.secondary)
+                Text("Effective rules (\(updated.effectiveRules.count))").font(.headline)
+                if catalogue?.version != policy.catalogueVersion, updated.effectiveRules != policy.effectiveRules {
+                    Text("Review these updated rules before saving.").font(.caption).foregroundStyle(.secondary)
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
@@ -267,7 +261,6 @@ struct ExclusionPolicyEditor: View {
     }
 
     private var result: Result<ExclusionPolicy, Error> {
-        guard changed else { return .success(policy) }
         guard let catalogue else { return .failure(ExclusionError.catalogueUnavailable) }
         return Result {
             try ExclusionPolicy.resolve(
