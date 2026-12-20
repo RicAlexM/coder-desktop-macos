@@ -22,7 +22,7 @@ jobs:
     if: github.repository == 'RicAlexM/coder-desktop-macos'
     name: Analyze (${{ matrix.language }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       GIT_TERMINAL_PROMPT: "0"
     permissions:
@@ -212,7 +212,7 @@ jobs:
         if: matrix.language == 'swift'
         # Allow the SwiftUI application to finish under CodeQL instrumentation.
         # The replay uses one frontend batch per module to reduce repeated SDK work.
-        timeout-minutes: 20
+        timeout-minutes: 30
         run: |
           python3 scripts/replay-codeql-swift.py "$RUNNER_TEMP/codeql-native-build.log" "$GITHUB_WORKSPACE"
 

@@ -24,7 +24,7 @@ concurrency:
 jobs:
   test:
     name: test
-    runs-on: ${{ github.repository_owner == 'coder' && 'depot-macos-26' || 'macos-26' }}
+    runs-on: ${{ github.repository_owner == 'coder' && 'depot-macos-26' || 'macos-26-intel' }}
     timeout-minutes: 55
     env:
       GIT_TERMINAL_PROMPT: "0"
@@ -66,7 +66,7 @@ jobs:
           DEPENDENCY_HASH: ${{ hashFiles('Coder-Desktop/Package.resolved', 'Coder-Desktop/Proto/**', 'Coder-Desktop/project.yml', 'Coder-Desktop/Coder-Desktop.xctestplan', 'Makefile', 'mise.toml', 'mise.lock') }}
         run: |
           toolchain=$( { sw_vers -buildVersion; xcodebuild -version; xcrun swiftc --version; } | shasum -a 256 | cut -c1-16 )
-          echo "key=swift-compiled-native-test-arm64-v1-$toolchain-$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+          echo "key=swift-compiled-native-test-$(uname -m)-v1-$toolchain-$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled native Swift packages
         if: github.repository == 'RicAlexM/coder-desktop-macos'
@@ -101,7 +101,7 @@ jobs:
           xcodebuild \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
             -scheme 'Coder Desktop' -testPlan Coder-Desktop \
-            -configuration Debug -destination 'platform=macOS,arch=arm64' \
+            -configuration Debug -destination "platform=macOS,arch=$(uname -m)" \
             -derivedDataPath "$RUNNER_TEMP/test-deriveddata" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/swift-packages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
@@ -117,7 +117,7 @@ jobs:
           xcodebuild \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
             -scheme 'Coder Desktop' -testPlan Coder-Desktop \
-            -configuration Debug -destination 'platform=macOS,arch=arm64' \
+            -configuration Debug -destination "platform=macOS,arch=$(uname -m)" \
             -derivedDataPath "$RUNNER_TEMP/test-deriveddata" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/swift-packages" \
             -disableAutomaticPackageResolution -skipPackageUpdates \
@@ -165,7 +165,7 @@ jobs:
 
   format:
     name: fmt
-    runs-on: ${{ github.repository_owner == 'coder' && 'depot-macos-26' || 'macos-26'}}
+    runs-on: ${{ github.repository_owner == 'coder' && 'depot-macos-26' || 'macos-26-intel'}}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,7 +177,7 @@ jobs:
       - name: Switch XCode Version
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
-          xcode-version: "26.5.0"
+          xcode-version: ${{ github.repository_owner == 'coder' && '26.5.0' || '26.4.1' }}
 
       - name: Setup mise
         uses: ./.github/actions/setup-mise
@@ -186,7 +186,7 @@ jobs:
 
   lint:
     name: lint
-    runs-on: ${{ github.repository_owner == 'coder' && 'depot-macos-26' || 'macos-26'}}
+    runs-on: ${{ github.repository_owner == 'coder' && 'depot-macos-26' || 'macos-26-intel'}}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
