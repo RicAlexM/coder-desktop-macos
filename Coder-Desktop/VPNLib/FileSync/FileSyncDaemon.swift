@@ -28,6 +28,7 @@ public class MutagenDaemon: FileSyncDaemon {
 
     @Published public var sessionState: [FileSyncSession] = []
     var stagingExclusionMigration = false
+    var reclaimingLocalSpace = false
 
     private var mutagenProcess: Subprocess?
     private let mutagenPath: URL!

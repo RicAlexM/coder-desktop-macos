@@ -22,7 +22,7 @@ public extension MutagenDaemon {
         arg: CreateSyncSessionRequest,
         promptCallback: (@MainActor (String) -> Void)? = nil
     ) async throws(DaemonError) {
-        guard !stagingExclusionMigration else {
+        guard !stagingExclusionMigration, !reclaimingLocalSpace else {
             throw .sessionUpdateFailure("An exclusion migration is already in progress.")
         }
         if !arg.exclusionPatterns.isEmpty {
@@ -77,7 +77,7 @@ public extension MutagenDaemon {
         syncsVCSMetadata: Bool,
         promptCallback: (@MainActor (String) -> Void)? = nil
     ) async throws(DaemonError) {
-        guard !stagingExclusionMigration else {
+        guard !stagingExclusionMigration, !reclaimingLocalSpace else {
             throw .sessionUpdateFailure("An exclusion migration is already in progress.")
         }
         await refreshSessions()
@@ -210,6 +210,9 @@ public extension MutagenDaemon {
     }
 
     func deleteSessions(ids: [String]) async throws(DaemonError) {
+        guard !reclaimingLocalSpace else {
+            throw .sessionUpdateFailure("Local space reclamation is in progress.")
+        }
         // Terminating sessions does not require prompting, according to the
         // Mutagen CLI
         try await withPrompter(allowPrompts: false) { promptID throws(DaemonError) in
@@ -233,6 +236,9 @@ public extension MutagenDaemon {
     }
 
     func pauseSessions(ids: [String]) async throws(DaemonError) {
+        guard !reclaimingLocalSpace else {
+            throw .sessionUpdateFailure("Local space reclamation is in progress.")
+        }
         // Pausing sessions does not require prompting, according to the
         // Mutagen CLI
         try await withPrompter(allowPrompts: false) { promptID throws(DaemonError) in
@@ -252,7 +258,7 @@ public extension MutagenDaemon {
     }
 
     private func checkNoPendingReplacement(ids: [String]) async throws(DaemonError) {
-        guard !stagingExclusionMigration else {
+        guard !stagingExclusionMigration, !reclaimingLocalSpace else {
             throw .sessionUpdateFailure("An exclusion migration is already in progress.")
         }
         await refreshSessions()

@@ -9,7 +9,7 @@ public extension MutagenDaemon {
         id: String, expectedPatterns: [String], patterns: [String], syncsVCSMetadata: Bool,
         promptCallback: (@MainActor (String) -> Void)? = nil
     ) async throws(DaemonError) {
-        guard !stagingExclusionMigration else {
+        guard !stagingExclusionMigration, !reclaimingLocalSpace else {
             throw .sessionUpdateFailure("An exclusion migration is already in progress.")
         }
         stagingExclusionMigration = true
@@ -113,7 +113,7 @@ public extension MutagenDaemon {
         }
     }
 
-    private func exclusionPathsOverlap(_ first: String, _ second: String, local: Bool) -> Bool {
+    internal func exclusionPathsOverlap(_ first: String, _ second: String, local: Bool) -> Bool {
         let firstPath = local ? canonicalLocalPath(first) : normalizedRemotePath(first)
         let secondPath = local ? canonicalLocalPath(second) : normalizedRemotePath(second)
         guard let firstPath, let secondPath else { return true }

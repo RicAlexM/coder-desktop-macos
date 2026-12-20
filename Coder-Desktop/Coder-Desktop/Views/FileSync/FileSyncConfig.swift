@@ -9,6 +9,7 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
     @State private var addingNewSession: Bool = false
     @State private var editingSession: FileSyncSession?
     @State private var showingExclusionSettings = false
+    @State private var reclaimingSession: FileSyncSession?
 
     @State private var loading: Bool = false
     @State private var actionError: DaemonError?
@@ -37,6 +38,8 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
                let session = fileSync.sessionState.first(where: { $0.id == selected })
             {
                 Button("Edit") { editingSession = session }
+                Button("Reclaim Local Space…") { reclaimingSession = session }
+                    .disabled(session.exclusionPatterns.isEmpty)
                 Button(session.status.isResumable ? "Resume" : "Pause")
                     { Task { await pauseResume(session: session) } }
                 Button("Reset") { Task { await reset(session: session) } }
@@ -59,6 +62,8 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
                 .frame(width: 700)
         }.sheet(isPresented: $showingExclusionSettings) {
             ExclusionSettingsView<VPN>()
+        }.sheet(item: $reclaimingSession) { session in
+            LocalReclaimView<FS>(session: session)
         }.sheet(item: $editingSession) { session in
             FileSyncSessionModal<VPN, FS>(existingSession: session)
                 .frame(width: 700)
@@ -130,6 +135,14 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
                     sessionControls
                 }.disabled(fileSync.state.isFailed)
                 Spacer()
+                Button {
+                    reclaimingSession = fileSync.sessionState.first { $0.id == selection }
+                } label: {
+                    Label("Reclaim Local Space", systemImage: "externaldrive.badge.minus")
+                        .padding(.horizontal, 10)
+                        .frame(height: Theme.Size.tableFooterIconSize)
+                }
+                .disabled(fileSync.sessionState.first { $0.id == selection }?.exclusionPatterns.isEmpty != false)
                 Button {
                     showingExclusionSettings = true
                 } label: {

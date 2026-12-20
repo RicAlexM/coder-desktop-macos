@@ -23,6 +23,9 @@ public protocol FileSyncDaemon: ObservableObject {
         promptCallback: (@MainActor (String) -> Void)?
     ) async throws(DaemonError)
     func inspectGitMetadata(alpha: Endpoint, beta: Endpoint) async throws -> GitMetadataPreflight
+    func previewLocalReclaim(id: String) async throws -> LocalReclaimPreview
+    func moveExcludedToTrash(preview: LocalReclaimPreview, paths: Set<String>) async throws -> LocalReclaimReceipt
+    func permanentlyRemoveExcluded(receipt: LocalReclaimReceipt) async throws -> LocalReclaimReceipt
     func deleteSessions(ids: [String]) async throws(DaemonError)
     func pauseSessions(ids: [String]) async throws(DaemonError)
     func resumeSessions(ids: [String]) async throws(DaemonError)
@@ -30,6 +33,18 @@ public protocol FileSyncDaemon: ObservableObject {
 }
 
 public extension FileSyncDaemon {
+    func previewLocalReclaim(id _: String) async throws -> LocalReclaimPreview {
+        throw LocalReclaimError.unavailable
+    }
+
+    func moveExcludedToTrash(preview _: LocalReclaimPreview, paths _: Set<String>) async throws -> LocalReclaimReceipt {
+        throw LocalReclaimError.unavailable
+    }
+
+    func permanentlyRemoveExcluded(receipt _: LocalReclaimReceipt) async throws -> LocalReclaimReceipt {
+        throw LocalReclaimError.unavailable
+    }
+
     func stageExclusionMigration(
         id _: String, expectedPatterns _: [String], patterns _: [String], syncsVCSMetadata _: Bool,
         promptCallback _: (@MainActor (String) -> Void)?
