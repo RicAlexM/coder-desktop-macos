@@ -1,0 +1,30 @@
+#!/bin/bash
+set -euo pipefail
+APP="/Applications/Coder Desktop Fork.app"
+IDENTIFIER="dev.ricalexm.coderdesktop"
+HELPER="$IDENTIFIER.Helper"
+[[ "$3" == / ]] || { echo "Install on the current startup volume." >&2; exit 1; }
+if [[ -e "$APP" || -L "$APP" ]]; then
+    [[ ! -L "$APP" && "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")" == "$IDENTIFIER" ]] || exit 1
+fi
+# Quit only the fork before replacing its executable. Sparkle has normally
+# already quit it; users of the standalone installer can quit it manually.
+if pgrep -f '^/Applications/Coder Desktop Fork\.app/Contents/MacOS/Coder Desktop( |$)' >/dev/null; then
+    echo "Quit Coder Desktop Fork before installing the update." >&2
+    exit 1
+fi
+while read -r vpn_id; do
+    if [[ -n "$vpn_id" ]]; then
+        if [[ "$(scutil --nc status "$vpn_id" | head -1)" != Disconnected ]]; then
+            scutil --nc stop "$vpn_id"
+        fi
+        for attempt in {1..30}; do
+            [[ "$(scutil --nc status "$vpn_id" | head -1)" == Disconnected ]] && break
+            sleep 1
+        done
+        [[ "$(scutil --nc status "$vpn_id" | head -1)" == Disconnected ]] || exit 1
+    fi
+done < <(scutil --nc list | awk '/\(dev\.ricalexm\.coderdesktop\)/ { for (i=1;i<=NF;i++) if (length($i) == 36 && $i ~ /^[0-9A-Fa-f-]+$/) print $i }')
+if launchctl print "system/$HELPER" >/dev/null 2>&1; then
+    launchctl bootout "system/$HELPER"
+fi

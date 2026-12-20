@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+APP="/Applications/Coder Desktop Fork.app"
+HELPER="dev.ricalexm.coderdesktop.Helper"
+PLIST="/Library/LaunchDaemons/$HELPER.plist"
+/usr/bin/codesign --verify --deep --strict "$APP"
+/usr/bin/install -o root -g wheel -m 644 "$APP/Contents/Library/LaunchDaemons/$HELPER.plist" "$PLIST"
+launchctl enable "system/$HELPER"
+launchctl bootstrap system "$PLIST"
+launchctl kickstart -k "system/$HELPER"

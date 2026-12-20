@@ -41,7 +41,7 @@ if [[ "$HASH_ONLY" == true ]]; then
     exit 0
 fi
 
-describe_output=$(git describe --tags)
+describe_output=$(git describe --tags --exclude '*-rev.*')
 
 # Of the form `vX.Y.Z-N-gHASH`
 if [[ $describe_output =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-([0-9]+)-g[a-f0-9]+)?$ ]]; then
