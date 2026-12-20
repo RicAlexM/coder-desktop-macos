@@ -8,6 +8,7 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
     @State private var selection: FileSyncSession.ID?
     @State private var addingNewSession: Bool = false
     @State private var editingSession: FileSyncSession?
+    @State private var showingExclusionSettings = false
 
     @State private var loading: Bool = false
     @State private var actionError: DaemonError?
@@ -48,16 +49,16 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
             }
         })
         .frame(minWidth: 400, minHeight: 200)
+        .disabled(fileSync.state.isFailed)
         .padding(.bottom, Theme.Size.tableFooterIconSize)
         .overlay(alignment: .bottom) {
             tableFooter
         }
-        // Only the table & footer should be disabled if the daemon has crashed
-        // otherwise the alert buttons will be disabled too
-        .disabled(fileSync.state.isFailed)
         .sheet(isPresented: $addingNewSession) {
             FileSyncSessionModal<VPN, FS>()
                 .frame(width: 700)
+        }.sheet(isPresented: $showingExclusionSettings) {
+            ExclusionSettingsView<VPN>()
         }.sheet(item: $editingSession) { session in
             FileSyncSessionModal<VPN, FS>(existingSession: session)
                 .frame(width: 700)
@@ -119,13 +120,23 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
         VStack(alignment: .leading, spacing: 0) {
             Divider()
             HStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Button {
+                        addingNewSession = true
+                    } label: {
+                        FooterIcon(systemName: "plus")
+                            .help("Create")
+                    }.disabled(vpn.menuState.agents.isEmpty)
+                    sessionControls
+                }.disabled(fileSync.state.isFailed)
+                Spacer()
                 Button {
-                    addingNewSession = true
+                    showingExclusionSettings = true
                 } label: {
-                    FooterIcon(systemName: "plus")
-                        .help("Create")
-                }.disabled(vpn.menuState.agents.isEmpty)
-                sessionControls
+                    Label("Exclusion Settings…", systemImage: "gearshape")
+                        .padding(.horizontal, 10)
+                        .frame(height: Theme.Size.tableFooterIconSize)
+                }
             }
             .buttonStyle(.borderless)
         }

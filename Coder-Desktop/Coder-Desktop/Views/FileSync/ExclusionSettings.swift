@@ -1,7 +1,8 @@
 import SwiftUI
 import VPNLib
 
-struct ExclusionSettingsTab<VPN: VPNService>: View {
+struct ExclusionSettingsView<VPN: VPNService>: View {
+    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var vpn: VPN
     @State private var workspaceID: UUID?
@@ -13,6 +14,31 @@ struct ExclusionSettingsTab<VPN: VPNService>: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            Text("Exclusion Settings")
+                .font(.headline)
+                .padding(.top, 20)
+            policyForm
+            Divider()
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+            .padding(20)
+        }
+        .frame(width: 600)
+        .sheet(isPresented: $editing) {
+            ExclusionPolicyEditor(policy: policy) { updated in
+                if let workspaceID {
+                    state.exclusionPreferences.workspaceOverrides[workspaceID.uuidString] = updated
+                } else {
+                    state.exclusionPreferences.global = updated
+                }
+            }
+        }
+    }
+
+    private var policyForm: some View {
         Form {
             Section {
                 Picker("Exclusion policy", selection: $workspaceID) {
@@ -46,16 +72,9 @@ struct ExclusionSettingsTab<VPN: VPNService>: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 280)
-        .sheet(isPresented: $editing) {
-            ExclusionPolicyEditor(policy: policy) { updated in
-                if let workspaceID {
-                    state.exclusionPreferences.workspaceOverrides[workspaceID.uuidString] = updated
-                } else {
-                    state.exclusionPreferences.global = updated
-                }
-            }
-        }
+        .scrollDisabled(true)
+        .scrollIndicators(.hidden)
+        .frame(height: workspaceID == nil ? 225 : 265)
     }
 
     private var offlineOverrides: [UUID] {
@@ -132,7 +151,7 @@ struct ExclusionPolicyEditor: View {
                     }
                 )).font(.headline)
                 Text("\(group.policy.rawValue.capitalized) · \(group.scope.rawValue) · " +
-                    "\(group.patterns.count) patterns")
+                    "\(group.patterns.count) \(group.patterns.count == 1 ? "pattern" : "patterns")")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Text(group.note).font(.caption).foregroundStyle(.secondary)
