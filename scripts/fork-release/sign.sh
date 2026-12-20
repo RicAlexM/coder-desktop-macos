@@ -40,6 +40,7 @@ security import "$temp_dir/installer.p12" -k "$keychain" -P "$APPLE_INSTALLER_P1
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
 # The certificate subject OU, rather than a display-name suffix, identifies
 # the developer team. Both certificates must belong to the fork's team.
+invalid_identity=false
 for type in Application Installer; do
     if [[ "$type" == Application ]]; then
         identity_file="$temp_dir/application.p12"
@@ -52,11 +53,12 @@ for type in Application Installer; do
     /usr/bin/openssl pkcs12 -in "$identity_file" -clcerts -nokeys -passin "env:$password_name" -out "$temp_dir/$type-leaf.pem"
     subject="$(/usr/bin/openssl x509 -in "$temp_dir/$type-leaf.pem" -noout -subject -nameopt RFC2253)"
     /usr/bin/openssl x509 -in "$temp_dir/$type-leaf.pem" -noout -subject -issuer -dates
-    if [[ "$subject" != *"CN=Developer ID $type:"* ]] || ! printf '%s\n' "$subject" | grep -Eq "(^|,)OU=$TEAM(,|$)"; then
+    if [[ "$subject" != *"CN=Developer ID $type:"* ]] || ! printf '%s\n' "$subject" | grep -Eq "(^|[,/])OU[[:space:]]*=[[:space:]]*$TEAM([,/]|$)"; then
         echo "Expected a Developer ID $type certificate issued to $TEAM; check the corresponding .p12 export." >&2
-        exit 1
+        invalid_identity=true
     fi
 done
+if [[ "$invalid_identity" == true ]]; then exit 1; fi
 application_id="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ {print $2}')"
 installer_id="$(security find-identity -v -p basic "$keychain" | awk '/Developer ID Installer/ {print $2}')"
 if [[ ! "$application_id" =~ ^[0-9A-Fa-f]{40}$ || ! "$installer_id" =~ ^[0-9A-Fa-f]{40}$ ]]; then
