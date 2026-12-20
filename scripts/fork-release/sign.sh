@@ -41,9 +41,19 @@ security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain
 # The certificate subject OU, rather than a display-name suffix, identifies
 # the developer team. Both certificates must belong to the fork's team.
 for type in Application Installer; do
-    subject="$(security find-certificate -c "Developer ID $type" -p "$keychain" | /usr/bin/openssl x509 -noout -subject -nameopt RFC2253)"
-    if ! printf '%s\n' "$subject" | grep -Eq "(^|,)OU=$TEAM(,|$)"; then
-        echo "Developer ID $type certificate belongs to a different team: $subject" >&2
+    if [[ "$type" == Application ]]; then
+        identity_file="$temp_dir/application.p12"
+        password_name=APPLE_APPLICATION_P12_PASSWORD
+    else
+        identity_file="$temp_dir/installer.p12"
+        password_name=APPLE_INSTALLER_P12_PASSWORD
+    fi
+    # Read only public certificate metadata from each imported identity.
+    /usr/bin/openssl pkcs12 -in "$identity_file" -clcerts -nokeys -passin "env:$password_name" -out "$temp_dir/$type-leaf.pem"
+    subject="$(/usr/bin/openssl x509 -in "$temp_dir/$type-leaf.pem" -noout -subject -nameopt RFC2253)"
+    /usr/bin/openssl x509 -in "$temp_dir/$type-leaf.pem" -noout -subject -issuer -dates
+    if [[ "$subject" != *"CN=Developer ID $type:"* ]] || ! printf '%s\n' "$subject" | grep -Eq "(^|,)OU=$TEAM(,|$)"; then
+        echo "Expected a Developer ID $type certificate issued to $TEAM; check the corresponding .p12 export." >&2
         exit 1
     fi
 done
