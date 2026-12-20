@@ -160,6 +160,11 @@ notarize() {
 ditto -c -k --keepParent "$APP" "$temp_dir/app.zip"
 notarize "$temp_dir/app.zip"
 xcrun stapler staple "$APP"
+# Signing and stapling run under a restrictive umask to protect credentials.
+# The entire application bundle is distributable and installed as root.
+# Make its signature resources and provisioning profiles readable by users.
+chmod -R -P a+rX "$APP"
+codesign --verify --deep --strict "$APP"
 xcrun stapler validate "$APP"
 spctl --assess --type execute --verbose=2 "$APP"
 mkdir "$temp_dir/payload"
@@ -184,6 +189,15 @@ notarize "$pkg"
 xcrun stapler staple "$pkg"
 xcrun stapler validate "$pkg"
 spctl --assess --type install --verbose=2 "$pkg"
+# Inspect the actual package payload, since installed ownership changes to root.
+pkgutil --expand-full "$pkg" "$temp_dir/package-inspection"
+payload_app="$temp_dir/package-inspection/Payload/Coder Desktop.app"
+[[ -d "$payload_app" ]]
+unreadable="$(find "$payload_app" \( \( -type f ! -perm -0444 \) -o \( -type d ! -perm -0555 \) \) -print -quit)"
+if [[ -n "$unreadable" ]]; then
+    echo "Packaged app contains a resource unavailable to ordinary macOS users: $unreadable" >&2
+    exit 1
+fi
 
 # Pinned to the same Sparkle version as the app's Swift package.
 curl --fail --location --silent --show-error https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz -o "$temp_dir/sparkle.tar.xz"
