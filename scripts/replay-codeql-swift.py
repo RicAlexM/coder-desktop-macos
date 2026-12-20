@@ -27,6 +27,15 @@ SOURCE_ROOTS = (
 )
 
 
+def validated_command(line, target, cwd, swiftc, commands):
+    if target in commands:
+        raise SystemExit(f"Unexpected duplicate compiler command for {target}")
+    command = shlex.split(line.removeprefix("    builtin-SwiftDriver -- "))
+    if cwd is None or Path(command[0]).resolve() != swiftc or "-c" not in command:
+        raise SystemExit(f"Invalid Swift compiler command for {target}")
+    return cwd, command
+
+
 def compiler_commands(log: Path) -> dict[tuple[str, str], tuple[Path, list[str]]]:
     commands = {}
     target = None
@@ -40,12 +49,7 @@ def compiler_commands(log: Path) -> dict[tuple[str, str], tuple[Path, list[str]]
         elif line.startswith("    cd ") and target in TARGETS:
             cwd = Path(shlex.split(line.strip())[1])
         elif line.startswith("    builtin-SwiftDriver -- ") and target in TARGETS:
-            if target in commands:
-                raise SystemExit(f"Unexpected duplicate compiler command for {target}")
-            command = shlex.split(line.removeprefix("    builtin-SwiftDriver -- "))
-            if cwd is None or Path(command[0]).resolve() != swiftc or "-c" not in command:
-                raise SystemExit(f"Invalid Swift compiler command for {target}")
-            commands[target] = (cwd, command)
+            commands[target] = validated_command(line, target, cwd, swiftc, commands)
             target = None
     if missing := TARGETS - commands.keys():
         raise SystemExit(f"Missing compiler commands: {sorted(missing)}")

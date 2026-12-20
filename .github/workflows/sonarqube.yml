@@ -44,6 +44,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Run Python CI script tests and generate coverage
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          COVERAGE_FILE: ${{ runner.temp }}/sonar.coverage
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sonar-python"
+          "$RUNNER_TEMP/sonar-python/bin/python" -m pip install --disable-pip-version-check coverage==7.12.0
+          mkdir -p coverage-reports
+          "$RUNNER_TEMP/sonar-python/bin/python" -m coverage run --branch --source=scripts --omit='*/test_*.py' -m unittest discover -s scripts/tests
+          "$RUNNER_TEMP/sonar-python/bin/python" -m coverage xml -o coverage-reports/coverage.xml
+
       - name: Scan and evaluate quality gate
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:

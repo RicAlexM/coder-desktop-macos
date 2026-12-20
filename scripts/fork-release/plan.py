@@ -39,8 +39,11 @@ def choose(upstream, fork, tags, manual):
         raise ValueError("No stable upstream release at or after v0.8.6")
     published = {release["tag_name"] for release in fork if not release["draft"]}
     pending = [parent for parent in parents if f"{parent}-rev.1" not in published]
-    parent = pending[0] if pending else (parents[-1] if manual else None)
-    if parent is None:
+    if pending:
+        parent = pending[0]
+    elif manual:
+        parent = parents[-1]
+    else:
         return None
     revisions = [
         int(match[2]) for tag in published
@@ -55,7 +58,7 @@ def choose(upstream, fork, tags, manual):
 
 def recovery_commit(run_id, current_commit):
     """Only reuse this repository's own successful, verified release build."""
-    if not re.fullmatch(r"[1-9][0-9]*", run_id):
+    if not re.fullmatch(r"[1-9]\d*", run_id, flags=re.ASCII):
         raise ValueError("Recovery run ID must be numeric")
     run = json.loads(command("gh", "api", f"repos/{FORK}/actions/runs/{run_id}"))
     workflow = json.loads(command("gh", "api", f"repos/{FORK}/actions/workflows/fork-release.yml"))
@@ -112,15 +115,18 @@ def main():
         raise ValueError(f"Draft {tag} targets a different commit; resolve the draft manually")
     if tag in tags and command("git", "rev-parse", f"{tag}^{{commit}}") != commit:
         raise ValueError(f"Existing tag {tag} targets a different commit")
+    published_parents = [parent]
+    for release in fork:
+        match = REVISION.fullmatch(release["tag_name"])
+        if match and not release["draft"]:
+            published_parents.append(match[1])
+    latest_parent = max(published_parents, key=parent_version)
     # Keep the internal build number above previous development builds.
     outputs = {
         "release": "true", "tag": tag, "parent": parent, "commit": commit,
         "recovery_run": recovery_run,
         "version": tag[1:], "build": f"{parent[1:]}.{10000 + revision}",
-        "latest": str(parent == max(
-            [parent, *(m[1] for t in {r["tag_name"] for r in fork if not r["draft"]}
-                       if (m := REVISION.fullmatch(t)))], key=parent_version
-        )).lower(),
+        "latest": str(parent == latest_parent).lower(),
     }
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for key, value in outputs.items():

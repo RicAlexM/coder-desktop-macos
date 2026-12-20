@@ -7,6 +7,25 @@ import shutil
 from pathlib import Path
 
 
+def validated_bindings(source: Path, generator: Path, target: str):
+    config_path = source / "grpc-swift-proto-generator-config.json"
+    config = json.loads(config_path.read_text())["generate"]
+    protos = sorted(source.glob("*.proto"))
+    if not protos or not config["messages"]:
+        raise SystemExit(f"Missing protocol inputs for {target}")
+
+    expected = {f"{proto.stem}.pb.swift" for proto in protos}
+    if config["clients"] or config["servers"]:
+        expected.update(f"{proto.stem}.grpc.swift" for proto in protos)
+    generated = generator / target / "GRPCProtobufGenerator"
+    outputs = {file.name: file for file in generated.glob("*.swift")}
+    if set(outputs) != expected or any(
+        not file.is_file() or file.stat().st_size == 0 for file in outputs.values()
+    ):
+        raise SystemExit(f"Generated protocol outputs for {target} are missing or incomplete")
+    return config_path, protos, outputs
+
+
 def prepare(project: Path, derived_data: Path, check_only: bool) -> None:
     package = project / "Proto"
     manifest_path = package / "Package.swift"
@@ -18,21 +37,7 @@ def prepare(project: Path, derived_data: Path, check_only: bool) -> None:
 
     for target in ("VPNProto", "MutagenProto"):
         source = package / "Sources" / target
-        config_path = source / "grpc-swift-proto-generator-config.json"
-        config = json.loads(config_path.read_text())["generate"]
-        protos = sorted(source.glob("*.proto"))
-        if not protos or not config["messages"]:
-            raise SystemExit(f"Missing protocol inputs for {target}")
-
-        expected = {f"{proto.stem}.pb.swift" for proto in protos}
-        if config["clients"] or config["servers"]:
-            expected.update(f"{proto.stem}.grpc.swift" for proto in protos)
-        generated = generator / target / "GRPCProtobufGenerator"
-        outputs = {file.name: file for file in generated.glob("*.swift")}
-        if set(outputs) != expected or any(
-            not file.is_file() or file.stat().st_size == 0 for file in outputs.values()
-        ):
-            raise SystemExit(f"Generated protocol outputs for {target} are missing or incomplete")
+        config_path, protos, outputs = validated_bindings(source, generator, target)
         print(f"Verified {len(outputs)} generated Swift bindings for {target}", flush=True)
         bindings.append((source, outputs))
 

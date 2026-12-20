@@ -1,0 +1,312 @@
+"""Regression tests for the fork's release and Swift tracing tools."""
+
+import base64
+import contextlib
+import importlib.util
+import json
+import os
+import plistlib
+import runpy
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+from xml.etree import ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / "scripts"
+RELEASE = SCRIPTS / "fork-release"
+sys.path.insert(0, str(RELEASE))
+import plan
+import test_plan
+
+
+def load_script(filename, name):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+proto = load_script("prepare-codeql-proto.py", "prepare_proto")
+replay = load_script("replay-codeql-swift.py", "replay_swift")
+
+
+class TemporaryTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name).resolve()
+
+    def run_script(self, path, args, env=None):
+        with patch.object(sys, "argv", [str(path), *map(str, args)]):
+            with patch.dict(os.environ, env or {}):
+                runpy.run_path(str(path), run_name="__main__")
+
+
+class AppcastTests(TemporaryTest):
+    def test_feed_contains_version_and_signed_https_installer(self):
+        pkg = self.root / "Coder-Desktop-Fork-v0.8.6-rev.1.pkg"
+        pkg.write_bytes(b"test installer")
+        signature = base64.b64encode(bytes(range(64))).decode()
+        self.run_script(RELEASE / "appcast.py", [pkg, signature], {
+            "RELEASE_TAG": "v0.8.6-rev.1", "BUILD_VERSION": "0.8.6.10001",
+        })
+        item = ET.parse(self.root / "appcast.xml").find("channel/item")
+        namespace = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+        self.assertEqual(item.findtext(namespace + "version"), "0.8.6.10001")
+        self.assertEqual(item.findtext(namespace + "shortVersionString"), "0.8.6-rev.1")
+        enclosure = item.find("enclosure")
+        self.assertEqual(enclosure.attrib[namespace + "edSignature"], signature)
+        self.assertEqual(enclosure.attrib["length"], str(pkg.stat().st_size))
+        self.assertTrue(enclosure.attrib["url"].startswith("https://github.com/"))
+
+    def test_invalid_signature_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Invalid Sparkle signature"):
+            self.run_script(RELEASE / "appcast.py", [self.root / "x.pkg", "YQ=="])
+
+
+class ConfigureTests(TemporaryTest):
+    def test_disposable_checkout_keeps_coder_cli_trust(self):
+        archive = self.root / "source.tar"
+        with archive.open("wb") as output:
+            subprocess.run(["git", "archive", "HEAD"], cwd=ROOT, stdout=output, check=True)
+        checkout = self.root / "checkout"
+        checkout.mkdir()
+        with tarfile.open(archive) as contents:
+            contents.extractall(checkout, filter="data")
+        key = base64.b64encode(bytes(range(32))).decode()
+        with contextlib.chdir(checkout):
+            self.run_script(RELEASE / "configure.py", [], {
+                "FORK_RELEASE_VERSION": "0.8.6-rev.1", "SPARKLE_PUBLIC_KEY": key,
+            })
+        app = checkout / "Coder-Desktop/Coder-Desktop"
+        with (app / "Info.plist").open("rb") as file:
+            info = plistlib.load(file)
+        self.assertEqual(info["ForkReleaseVersion"], "0.8.6-rev.1")
+        self.assertEqual(info["SUPublicEDKey"], key)
+        self.assertTrue(info["SURequireSignedFeed"])
+        self.assertNotIn("CFBundleURLTypes", info)
+        validator = (checkout / "Coder-Desktop/VPNLib/Validate.swift").read_text()
+        self.assertIn('expectedTeamIdentifier = "4399GN35BJ"', validator)
+        self.assertIn('xpcPeerTeamIdentifier = "P5Z5G4224Y"', validator)
+        helper = checkout / "Coder-Desktop/Coder-DesktopHelper/dev.ricalexm.coderdesktop.Helper.plist"
+        with helper.open("rb") as file:
+            self.assertIn("Coder Desktop Fork.app", plistlib.load(file)["Program"])
+
+    def test_bad_version_and_key_are_rejected(self):
+        for version, key, message in [
+            ("invalid", "YQ==", "Invalid fork version"),
+            ("0.8.6-rev.1", "YQ==", "Invalid Sparkle public key"),
+        ]:
+            with self.subTest(version=version):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.run_script(RELEASE / "configure.py", [], {
+                        "FORK_RELEASE_VERSION": version, "SPARKLE_PUBLIC_KEY": key,
+                    })
+
+
+class ProtoTests(TemporaryTest):
+    def setUp(self):
+        super().setUp()
+        self.project = self.root / "project"
+        self.package = self.project / "Proto"
+        self.derived = self.root / "derived"
+        self.generator = self.derived / "Build/Intermediates.noindex/BuildToolPluginIntermediates/proto.output"
+        manifest = []
+        for target in ("VPNProto", "MutagenProto"):
+            source = self.package / "Sources" / target
+            source.mkdir(parents=True)
+            (source / "sample.proto").write_text('syntax = "proto3";')
+            config = {"generate": {"messages": True, "clients": target == "VPNProto", "servers": False}}
+            (source / "grpc-swift-proto-generator-config.json").write_text(json.dumps(config))
+            generated = self.generator / target / "GRPCProtobufGenerator"
+            generated.mkdir(parents=True)
+            (generated / "sample.pb.swift").write_text("// generated")
+            if target == "VPNProto":
+                (generated / "sample.grpc.swift").write_text("// generated client")
+            manifest.append(f'.target(\n            name: "{target}",\n            plugins: [generator]\n        )')
+        self.manifest = self.package / "Package.swift"
+        self.manifest.write_text("\n".join(manifest))
+
+    def test_check_is_read_only_then_copies_validated_bindings(self):
+        original = self.manifest.read_text()
+        self.run_script(SCRIPTS / "prepare-codeql-proto.py", [self.project, self.derived, "--check"])
+        self.assertEqual(self.manifest.read_text(), original)
+        proto.prepare(self.project, self.derived, False)
+        self.assertNotIn("plugins: [generator]", self.manifest.read_text())
+        generated = self.package / "Sources/VPNProto/GeneratedCodeQL"
+        self.assertEqual({path.name for path in generated.iterdir()}, {"sample.pb.swift", "sample.grpc.swift"})
+
+    def test_missing_and_empty_outputs_fail_without_modifying_sources(self):
+        output = self.generator / "VPNProto/GRPCProtobufGenerator/sample.pb.swift"
+        for content in (None, ""):
+            if content is None:
+                output.unlink()
+            else:
+                output.write_text(content)
+            with self.assertRaisesRegex(SystemExit, "missing or incomplete"):
+                proto.prepare(self.project, self.derived, False)
+        self.assertNotIn("GeneratedCodeQL", str(list((self.package / "Sources").rglob("*"))))
+
+    def test_missing_proto_and_misplaced_plugin_rejected(self):
+        source = self.package / "Sources/VPNProto/sample.proto"
+        source.unlink()
+        with self.assertRaisesRegex(SystemExit, "Missing protocol inputs"):
+            proto.prepare(self.project, self.derived, True)
+        source.write_text("example")
+        self.manifest.write_text(self.manifest.read_text().replace("plugins: [generator]", "", 1))
+        with self.assertRaisesRegex(SystemExit, "Cannot find the generation plug-in"):
+            proto.prepare(self.project, self.derived, False)
+
+
+class ReplayTests(TemporaryTest):
+    def setUp(self):
+        super().setUp()
+        self.swiftc = self.root / "swiftc"
+        self.swiftc.touch()
+        self.log = self.root / "build.log"
+        self.swift_file = self.root / "Source.swift"
+        self.swift_file.touch()
+        self.filelist = self.root / "source.SwiftFileList"
+        self.filelist.write_text(shlex.quote(str(self.swift_file)))
+
+    def target_log(self, target, args=None):
+        project, name = target
+        command = args or [str(self.swiftc), "-c", f"@{self.filelist}"]
+        return (f"SwiftDriver (in target '{name}' from project '{project}')\n"
+                f"    cd {shlex.quote(str(self.root))}\n"
+                f"    builtin-SwiftDriver -- {shlex.join(command)}\n")
+
+    def test_records_every_expected_target_and_verifies_inputs(self):
+        self.log.write_text("unrelated output\n" + "".join(self.target_log(t) for t in sorted(replay.TARGETS)))
+        with patch.object(replay.subprocess, "check_output", return_value=str(self.swiftc)):
+            commands = replay.compiler_commands(self.log)
+        self.assertEqual(set(commands), replay.TARGETS)
+        with patch.object(replay.subprocess, "check_output", return_value=b"Source.swift\0"):
+            self.assertEqual(replay.verify_inputs(commands, self.root), 1)
+
+    def test_missing_duplicate_and_wrong_compilers_fail(self):
+        target = next(iter(replay.TARGETS))
+        valid = self.target_log(target)
+        cases = [
+            ("SwiftDriver unrelated\n", "Missing compiler commands"),
+            (valid + valid, "duplicate"),
+            (self.target_log(target, ["wrong-compiler", "-c"]), "Invalid Swift compiler"),
+            (self.target_log(target, [str(self.swiftc)]), "Invalid Swift compiler"),
+        ]
+        for log, message in cases:
+            with self.subTest(message=message):
+                self.log.write_text(log)
+                with patch.object(replay.subprocess, "check_output", return_value=str(self.swiftc)):
+                    with self.assertRaisesRegex(SystemExit, message):
+                        replay.compiler_commands(self.log)
+
+    def test_input_validation_rejects_missing_and_external_paths(self):
+        for cwd, command, message in [
+            (self.root.parent, [f"@{self.filelist}"], "outside"),
+            (self.root, [], "ambiguous"),
+            (self.root, [f"@{self.filelist}"], "missing from compiler"),
+        ]:
+            with patch.object(replay.subprocess, "check_output", return_value=b"Missing.swift\0"):
+                with self.assertRaisesRegex(SystemExit, message):
+                    replay.verify_inputs({("project", "target"): (cwd, command)}, self.root)
+
+    def test_replay_removes_incremental_and_batches(self):
+        commands = {
+            ("project", "first"): (self.root, [str(self.swiftc), "-c", "-incremental", "-j4", "-enable-batch-mode"]),
+            ("project", "second"): (self.root, [str(self.swiftc), "-c", "-enable-batch-mode", "-driver-batch-count", "4"]),
+            ("project", "third"): (self.root, [str(self.swiftc), "-c"]),
+        }
+        with patch.object(replay, "compiler_commands", return_value=commands), \
+                patch.object(replay, "verify_inputs", return_value=1), \
+                patch.object(replay.subprocess, "run") as run:
+            for args in ([str(self.log), str(self.root), "--check"], [str(self.log), str(self.root)]):
+                with patch.object(sys, "argv", ["replay", *args]):
+                    replay.main()
+            self.assertEqual(run.call_count, 3)
+            first, second, third = [call.args[0] for call in run.call_args_list]
+            self.assertIn("-j2", first)
+            self.assertNotIn("-incremental", first)
+            self.assertEqual(first[-2:], ["-driver-batch-count", "1"])
+            self.assertEqual(second[-2:], ["-driver-batch-count", "1"])
+            self.assertEqual(third, [str(self.swiftc), "-c"])
+
+
+class ReleaseRecoveryTests(TemporaryTest):
+    source = "a" * 40
+    head = "b" * 40
+
+    def responses(self):
+        return [
+            {"workflow_id": 1, "head_branch": "main", "head_sha": self.source,
+             "status": "completed", "event": "workflow_dispatch"},
+            {"id": 1},
+            {"jobs": [{"name": name, "conclusion": "success"} for name in (
+                "build", "ci / test", "ci / fmt", "ci / lint",
+                "codeql / Analyze (swift)", "codeql / Analyze (actions)") ]},
+            {"artifacts": [{"name": "unsigned-fork", "expired": False}]},
+        ]
+
+    def recover(self, responses, returncodes=(0, 0)):
+        with patch.object(plan, "command", side_effect=map(json.dumps, responses)), \
+                patch.object(plan.subprocess, "run", side_effect=[Mock(returncode=c) for c in returncodes]):
+            return plan.recovery_commit("123", self.head)
+
+    def test_valid_archive_and_rejected_recoveries(self):
+        self.assertEqual(self.recover(self.responses()), self.source)
+        with self.assertRaisesRegex(ValueError, "numeric"):
+            plan.recovery_commit("12x", self.head)
+        responses = self.responses()
+        responses[0]["head_branch"] = "feature"
+        with self.assertRaisesRegex(ValueError, "completed fork release workflow"):
+            self.recover(responses)
+        for returncodes, message in [((1,), "main history"), ((0, 1), "build inputs changed")]:
+            with self.assertRaisesRegex(ValueError, message):
+                self.recover(self.responses(), returncodes)
+        responses = self.responses()
+        responses[2]["jobs"].pop()
+        with self.assertRaisesRegex(ValueError, "lacks successful checks"):
+            self.recover(responses)
+        responses = self.responses()
+        responses[3]["artifacts"][0]["expired"] = True
+        with self.assertRaisesRegex(ValueError, "no unique retained"):
+            self.recover(responses)
+
+    def test_plan_writes_version_and_waits_for_upstream(self):
+        output = self.root / "output"
+        output.touch()
+        upstream = [{"tag_name": "v0.8.6", "draft": False, "prerelease": False}]
+        with patch.dict(os.environ, {"RELEASE_MODE": "automatic", "GITHUB_OUTPUT": str(output), "RECOVERY_RUN_ID": ""}), \
+                patch.object(plan, "releases", side_effect=[[], upstream]), \
+                patch.object(plan, "command", side_effect=["", self.head, self.source]), \
+                patch.object(plan.subprocess, "run", return_value=Mock(returncode=0)):
+            plan.main()
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(values["tag"], "v0.8.6-rev.1")
+        self.assertEqual(values["build"], "0.8.6.10001")
+        self.assertEqual(values["commit"], self.head)
+        with patch.dict(os.environ, {"RELEASE_MODE": "automatic", "GITHUB_OUTPUT": str(output), "RECOVERY_RUN_ID": ""}), \
+                patch.object(plan, "releases", side_effect=[[], upstream]), \
+                patch.object(plan, "command", side_effect=["", self.head, self.source]), \
+                patch.object(plan.subprocess, "run", return_value=Mock(returncode=1)):
+            plan.main()
+
+    def test_upstream_releases_api_is_paginated(self):
+        with patch.object(plan, "command", return_value='[[{"tag_name":"v0.8.6"}],[{"tag_name":"v0.8.7"}]]'):
+            self.assertEqual([r["tag_name"] for r in plan.releases("test/repo")], ["v0.8.6", "v0.8.7"])
+        with self.assertRaisesRegex(ValueError, "No stable upstream"):
+            plan.choose([], [], set(), False)
+
+
+def load_tests(loader, tests, pattern):
+    tests.addTests(loader.loadTestsFromModule(test_plan))
+    return tests
+
+
+if __name__ == "__main__":
+    unittest.main()
