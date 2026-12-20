@@ -292,7 +292,7 @@ class ReleaseRecoveryTests(TemporaryTest):
             plan.main()
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
         self.assertEqual(values["tag"], "v0.8.6-rev.1")
-        self.assertEqual(values["build"], "0.8.6.20001")
+        self.assertEqual(values["build"], "0.8.6.30001")
         self.assertEqual(values["commit"], self.head)
         with patch.dict(os.environ, {"RELEASE_MODE": "automatic", "GITHUB_OUTPUT": str(output), "RECOVERY_RUN_ID": ""}), \
                 patch.object(plan, "releases", side_effect=[[], upstream]), \

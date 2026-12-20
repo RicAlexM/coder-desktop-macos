@@ -39,6 +39,13 @@ struct VPNState<VPN: VPNService>: View {
                     VPNProgressView(state: vpn.state, progress: vpn.progress)
                     Spacer()
                 }
+            case let (.failed(.networkExtensionError(.failed(message))), _):
+                VStack {
+                    Text(message)
+                        .foregroundColor(.red)
+                        .vpnStateMessage()
+                    Button("Retry VPN configuration") { state.reconfigure() }
+                }
             case let (.failed(vpnErr), _):
                 Text("\(vpnErr.description)")
                     .font(.headline)

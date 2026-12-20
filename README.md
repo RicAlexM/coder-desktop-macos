@@ -72,7 +72,7 @@ Silicon and Intel Macs.
 2. Quit Coder Desktop (and any previous Coder Desktop Fork installation) and
    wait for File Sync to stop, then run the installer.
 3. Open **Coder Desktop** in Applications. macOS may request approval for the
-   fork's VPN system extension, and you may need to sign in again.
+   fork's VPN system extension, and you may need to sign in again if the original credentials belong to the upstream signing team.
 
 The replacement installer named `Coder-Desktop-<version>.pkg` installs at
 `/Applications/Coder Desktop.app` and retains verified backups of earlier apps.
@@ -80,7 +80,9 @@ It preserves the upstream session store and imports existing fork sessions,
 including their Git metadata and exclusion rules. Overlapping imported sessions
 and missing local folders are paused for review. Existing fork preferences take
 precedence, with selected upstream settings imported when needed. The fork's
-Apple signing team has its own protected credentials.
+Apple signing team has its own protected credentials. Older fork VPN profiles
+are automatically renewed with the saved fork sign-in after the new network
+extension is approved.
 
 Older installers named `Coder-Desktop-Fork-<version>.pkg` installed a separate
 application. The replacement installer includes migration for these installs.

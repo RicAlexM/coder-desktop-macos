@@ -105,6 +105,7 @@ class AppState: ObservableObject {
         // HACK: We can't write to the system keychain, and the user keychain
         // isn't accessible, so we'll use providerConfiguration, which is over XPC.
         proto.providerConfiguration = ["token": sessionToken!]
+        VPNProfileMigration.markReleaseProfile(proto, released: VPNProfileMigration.isReleaseBuild)
         if useLiteralHeaders, let headers = try? JSONEncoder().encode(literalHeaders) {
             proto.providerConfiguration?["literalHeaders"] = headers
         }

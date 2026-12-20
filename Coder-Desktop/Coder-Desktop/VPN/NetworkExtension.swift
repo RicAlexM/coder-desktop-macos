@@ -24,16 +24,23 @@ enum NetworkExtensionState: Equatable {
 /// An actor that handles configuring, enabling, and disabling the VPN tunnel via the
 /// NetworkExtension APIs.
 extension CoderVPNService {
-    /// Attempts to load the NetworkExtension configuration, returning true if successful.
-    func loadNetworkExtensionConfig() async -> Bool {
+    /// Restore the saved configuration only after macOS has registered the current extension.
+    func restoreNetworkExtensionConfig(proto: NETunnelProviderProtocol?) async {
         do {
             let tm = try await getTunnelManager()
+            if let proto, VPNProfileMigration.requiresReplacement(
+                saved: tm.protocolConfiguration as? NETunnelProviderProtocol, requested: proto
+            ) {
+                await configureNetworkExtension(proto: proto)
+                return
+            }
             neState = .disabled
             serverAddress = tm.protocolConfiguration?.serverAddress
-            return true
         } catch {
             neState = .unconfigured
-            return false
+            if let proto {
+                await configureNetworkExtension(proto: proto)
+            }
         }
     }
 
@@ -56,12 +63,13 @@ extension CoderVPNService {
         logger.debug("saving new tunnel")
         do {
             try await tm.saveToPreferences()
+            serverAddress = proto.serverAddress
             neState = .disabled
         } catch {
             // This typically fails when the user declines the permission dialog
             logger.error("save tunnel failed: \(error)")
             neState = .failed(
-                "Failed to save configuration: \(error.localizedDescription). Try logging in and out again."
+                "Failed to save configuration: \(error.localizedDescription)"
             )
         }
     }
@@ -69,7 +77,7 @@ extension CoderVPNService {
     func removeNetworkExtension() async throws(VPNServiceError) {
         do {
             let tunnels = try await NETunnelProviderManager.loadAllFromPreferences()
-            for tunnel in tunnels {
+            for tunnel in tunnels where ownsTunnel(tunnel) {
                 try await tunnel.removeFromPreferences()
             }
         } catch {
@@ -110,11 +118,16 @@ extension CoderVPNService {
         neState = .disabled
     }
 
+    private func ownsTunnel(_ manager: NETunnelProviderManager) -> Bool {
+        (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier
+            == extensionBundle.bundleIdentifier
+    }
+
     @discardableResult
     private func getTunnelManager() async throws(VPNServiceError) -> NETunnelProviderManager {
         var tunnels: [NETunnelProviderManager] = []
         do {
-            tunnels = try await NETunnelProviderManager.loadAllFromPreferences()
+            tunnels = try await NETunnelProviderManager.loadAllFromPreferences().filter(ownsTunnel)
             logger.debug("loaded \(tunnels.count) tunnel(s)")
         } catch {
             throw .internalError("couldn't load tunnels: \(error)")

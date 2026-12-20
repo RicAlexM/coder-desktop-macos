@@ -142,11 +142,11 @@ def main():
         if match and not release["draft"]:
             published_parents.append(match[1])
     latest_parent = max(published_parents, key=parent_version)
-    # Keep the internal build number above previous development builds.
+    # Keep the internal build number above prior development and revision-1 installers.
     outputs = {
         "release": "true", "tag": tag, "parent": parent, "commit": commit,
         "recovery_run": recovery_run, "replacement": str(bool(replacement)).lower(),
-        "version": tag[1:], "build": f"{parent[1:]}.{20000 + revision}",
+        "version": tag[1:], "build": f"{parent[1:]}.{30000 + revision}",
         "latest": str(parent == latest_parent).lower(),
     }
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:

@@ -62,6 +62,7 @@ extension CoderVPNService: SystemExtensionAsyncRecorder {
         if state == .installed {
             // system extension was successfully installed, so we don't need the delegate any more
             systemExtnDelegate = nil
+            onSystemExtensionInstalled?()
         }
         if state == .uninstalled {
             // System extension was deleted, and the VPN configurations go with it

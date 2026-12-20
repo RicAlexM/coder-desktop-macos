@@ -81,7 +81,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             vpn.startWhenReady = true
         }
         self.state = state
-        vpn.installSystemExtension()
         #if arch(arm64)
             let mutagenBinary = "mutagen-darwin-arm64"
         #elseif arch(x86_64)
@@ -144,13 +143,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             name: .NEVPNStatusDidChange,
             object: nil
         )
-        Task {
-            // If there's no NE config, but the user is logged in, such as
-            // from a previous install, then we need to reconfigure.
-            if await !vpn.loadNetworkExtensionConfig() {
-                state.reconfigure()
-            }
+        vpn.onSystemExtensionInstalled = { [weak vpn, weak state] in
+            guard let vpn, let state else { return }
+            vpn.restoreNetworkExtensionConfiguration(proto: state.tunnelProviderProtocol())
         }
+        vpn.installSystemExtension()
     }
 
     deinit {
@@ -245,7 +242,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension AppDelegate {
     @objc private func vpnDidUpdate(_ notification: Notification) {
-        guard let connection = notification.object as? NETunnelProviderSession else {
+        guard let connection = notification.object as? NETunnelProviderSession,
+              let proto = connection.manager.protocolConfiguration as? NETunnelProviderProtocol,
+              proto.providerBundleIdentifier == extensionBundle.bundleIdentifier,
+              VPNProfileMigration.acceptsNotifications(proto, released: VPNProfileMigration.isReleaseBuild)
+        else {
             return
         }
         vpn.vpnDidUpdate(connection)

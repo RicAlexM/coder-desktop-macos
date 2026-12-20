@@ -107,6 +107,8 @@ final class CoderVPNService: NSObject, VPNService {
     // Whether the VPN should start as soon as possible
     var startWhenReady: Bool = false
     var onStart: (() -> Void)?
+    var onSystemExtensionInstalled: (() -> Void)?
+    private var configurationTask: Task<Void, Never>?
     var onFailure: ((VPNServiceError) -> Void)?
 
     /// systemExtnDelegate holds a reference to the SystemExtensionDelegate so that it doesn't get
@@ -139,8 +141,24 @@ final class CoderVPNService: NSObject, VPNService {
         logger.info("network extension stopped")
     }
 
+    func restoreNetworkExtensionConfiguration(proto: NETunnelProviderProtocol?) {
+        enqueueConfiguration {
+            await self.restoreNetworkExtensionConfig(proto: proto)
+        }
+    }
+
+    private func enqueueConfiguration(_ operation: @escaping @MainActor () async -> Void) {
+        let previous = configurationTask
+        configurationTask = Task {
+            await previous?.value
+            await operation()
+        }
+    }
+
     func configureTunnelProviderProtocol(proto: NETunnelProviderProtocol?) {
-        Task {
+        // Startup restoration will use the latest saved sign-in once activation completes.
+        guard proto == nil || sysExtnState == .installed else { return }
+        enqueueConfiguration { [self] in
             if let proto {
                 serverAddress = proto.serverAddress
                 await configureNetworkExtension(proto: proto)

@@ -29,6 +29,9 @@
   requires verified remote copies and leaves the remote workspace intact.
 - Make folder editing and exclusion policy review part of the native File Sync
   window, with stable helper text and a compact layout.
+- Automatically renew older fork VPN profiles after the current signed network
+  extension is registered, reusing saved fork credentials and ignoring unrelated
+  VPN status notifications. Normal macOS approval may still be required.
 - Store trusted workspace application-link approvals in the macOS Keychain and
   maintain official Coder CLI signature validation under the fork's own desktop
   signing identity.
