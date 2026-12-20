@@ -108,8 +108,10 @@ done
 
 tar -C "$(dirname "$APP_PATH")" -cf "$OUT/coder-desktop-unsigned.tar" "Coder Desktop.app"
 
-DSYMS="$(cd "$OUT" && pwd)/coder-desktop-dsyms.zip"
-rm -f "$DSYMS"
-(cd "$ARCHIVE_PATH/dSYMs" && zip -9 -r --symlinks "$DSYMS" ./*)
+if [[ "${BUILD_DSYMS:-1}" == 1 ]]; then
+  DSYMS="$(cd "$OUT" && pwd)/coder-desktop-dsyms.zip"
+  rm -f "$DSYMS"
+  (cd "$ARCHIVE_PATH/dSYMs" && zip -9 -r --symlinks "$DSYMS" ./*)
+fi
 
 ls -la "$OUT"

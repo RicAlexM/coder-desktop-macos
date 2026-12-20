@@ -83,6 +83,7 @@ jobs:
           MARKETING_VERSION: ${{ needs.plan.outputs.parent }}
           CURRENT_PROJECT_VERSION: ${{ needs.plan.outputs.build }}
           GIT_COMMIT_HASH: ${{ needs.plan.outputs.commit }}
+          BUILD_DSYMS: "0"
         run: |
           export MARKETING_VERSION="${MARKETING_VERSION#v}"
           export GIT_COMMIT_HASH="${GIT_COMMIT_HASH:0:7}"
@@ -90,10 +91,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/unsigned"
           tar -xf build/release/coder-desktop-unsigned.tar -C "$RUNNER_TEMP/unsigned"
           mv "$RUNNER_TEMP/unsigned/Coder Desktop.app" "$RUNNER_TEMP/unsigned/Coder Desktop Fork.app"
-          app="$RUNNER_TEMP/unsigned/Coder Desktop Fork.app"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Coder Desktop"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/dev.ricalexm.coderdesktop.Helper"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/Library/SystemExtensions/dev.ricalexm.coderdesktop.VPN.systemextension/Contents/MacOS/dev.ricalexm.coderdesktop.VPN"
           tar -cf "$RUNNER_TEMP/fork-app.tar" -C "$RUNNER_TEMP/unsigned" 'Coder Desktop Fork.app'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -118,6 +115,18 @@ jobs:
         with:
           name: unsigned-fork
           path: ${{ runner.temp }}/unsigned
+      - name: Validate the preserved universal archive
+        run: |
+          mkdir -p "$RUNNER_TEMP/app"
+          tar -xf "$RUNNER_TEMP/unsigned/fork-app.tar" -C "$RUNNER_TEMP/app"
+          app="$RUNNER_TEMP/app/Coder Desktop Fork.app"
+          for executable in \
+            "$app/Contents/MacOS/Coder Desktop" \
+            "$app/Contents/MacOS/dev.ricalexm.coderdesktop.Helper" \
+            "$app/Contents/Library/SystemExtensions/dev.ricalexm.coderdesktop.VPN.systemextension/Contents/MacOS/dev.ricalexm.coderdesktop.VPN"; do
+            architectures=" $(lipo -archs "$executable") "
+            [[ "$architectures" == *" arm64 "* && "$architectures" == *" x86_64 "* ]]
+          done
       - name: Sign, notarize, staple and prepare Sparkle update
         env:
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
@@ -134,8 +143,7 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
         run: |
-          mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/signed"
-          tar -xf "$RUNNER_TEMP/unsigned/fork-app.tar" -C "$RUNNER_TEMP/app"
+          mkdir -p "$RUNNER_TEMP/signed"
           bash scripts/fork-release/sign.sh "$RUNNER_TEMP/app" "$RUNNER_TEMP/signed"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
