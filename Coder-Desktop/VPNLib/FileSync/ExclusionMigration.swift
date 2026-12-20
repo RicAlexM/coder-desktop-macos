@@ -53,9 +53,7 @@ public extension MutagenDaemon {
             try verifyExclusionReplacement(replacement, original: original, patterns: patterns, backup: backup)
             return replacement.id
         }
-        guard case .ok = original.status, original.errors.isEmpty, original.endpointsConnected else {
-            throw .sessionUpdateFailure("Both endpoints must be connected and watching without conflicts.")
-        }
+        try ensureMigrationReady(original: original, patterns: patterns)
         let backup = try saveExclusionBackup(original: original)
         let replacementID = try await createMetadataReplacement(
             original: original, syncsVCSMetadata: syncsVCSMetadata, shouldResume: false,
@@ -66,6 +64,35 @@ public extension MutagenDaemon {
         }
         try verifyExclusionReplacement(replacement, original: original, patterns: patterns, backup: backup)
         return replacementID
+    }
+
+    private func ensureMigrationReady(original: FileSyncSession, patterns: [String]) throws(DaemonError) {
+        guard original.endpointsConnected else {
+            throw .sessionUpdateFailure("Resume this sync and wait for both endpoints to connect.")
+        }
+        guard case .ok = original.status else {
+            throw .sessionUpdateFailure("Wait for scanning to finish and resolve any conflicts before applying rules.")
+        }
+        let compiled: [ExclusionPattern]
+        do {
+            compiled = try ExclusionPattern.compile(patterns)
+        } catch {
+            throw .sessionUpdateFailure(error.localizedDescription)
+        }
+        let blocking = original.errors.filter { error in
+            // A fully identified pre-existing scan problem is safe to leave
+            // behind only when the reviewed rules exclude its path. Unknown,
+            // truncated or transition errors still require normal resolution.
+            if case let .problem(_, .scan, path, _) = error {
+                return !ExclusionPattern.excludesProblemPath(path, using: compiled)
+            }
+            return true
+        }
+        if let first = blocking.first {
+            throw .sessionUpdateFailure(
+                "Resolve the sync problem or exclude its path before applying rules. " + first.description
+            )
+        }
     }
 
     private func verifyExclusionReplacement(

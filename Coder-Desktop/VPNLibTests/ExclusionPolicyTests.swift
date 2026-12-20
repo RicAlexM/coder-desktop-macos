@@ -230,3 +230,49 @@ struct ExclusionPolicyTests {
         #expect(externalBytes == Data(repeating: 66, count: 16384))
     }
 }
+
+extension ExclusionPolicyTests {
+    @Test
+    func treePresetsRemainSelectableAndCoverNarrowerHomeRules() throws {
+        let catalogue = try ExclusionCatalogue.load()
+        let homeHidden = ExclusionCatalogue.homeHiddenGroupID
+        let editorNoise = try #require(catalogue.groups.first { $0.id == "editor_noise" })
+        let gradle = try #require(catalogue.groups.first { $0.id == "gradle" })
+        let groups: Set<String> = [homeHidden, "build_generated"]
+        let coverage = ExclusionPresetCoverage(
+            catalogue: catalogue, selectedGroupIDs: groups, disabledPresetPatterns: [], customPatterns: []
+        )
+        #expect(coverage.coveredPatterns(in: editorNoise).isEmpty)
+        #expect(coverage.coveredPatterns(in: gradle).count == gradle.patterns.count)
+
+        let selected: Set = ["build_generated", "gradle", "editor_noise"]
+        let policy = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: selected, disabledPresetPatterns: [], customPatterns: []
+        )
+        #expect(policy.effectiveRules.contains { $0.pattern == ".gradle" })
+        #expect(!policy.effectiveRules.contains { $0.groupID == "gradle" })
+        #expect(policy.effectiveRules.filter { $0.groupID == editorNoise.id }.map(\.pattern) == editorNoise.patterns)
+
+        let disabled = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: selected, disabledPresetPatterns: [".gradle"], customPatterns: []
+        )
+        #expect(disabled.effectiveRules.filter { $0.groupID == "gradle" }.count == gradle.patterns.count)
+        let negated = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: selected, disabledPresetPatterns: [], customPatterns: ["!/.gradle"]
+        )
+        #expect(negated.effectiveRules.filter { $0.groupID == "gradle" }.count == gradle.patterns.count)
+    }
+
+    @Test
+    func problemPathsRequireAnExplicitExclusionWithoutNegation() throws {
+        let home = try ExclusionPattern.compile(["/.*", "!/.git"])
+        #expect(ExclusionPattern.excludesProblemPath(".codex/tmp/link", using: home))
+        #expect(!ExclusionPattern.excludesProblemPath(".git/objects/link", using: home))
+        #expect(!ExclusionPattern.excludesProblemPath("repo/.codex/tmp/link", using: home))
+        #expect(!ExclusionPattern.excludesProblemPath("", using: home))
+        #expect(!ExclusionPattern.excludesProblemPath(".codex/../source", using: home))
+        let tree = try ExclusionPattern.compile(["node_modules", "!repo/node_modules/link"])
+        #expect(ExclusionPattern.excludesProblemPath("repo/node_modules/other", using: tree))
+        #expect(!ExclusionPattern.excludesProblemPath("repo/node_modules/link", using: tree))
+    }
+}

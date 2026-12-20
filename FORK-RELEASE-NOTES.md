@@ -1,3 +1,16 @@
+## Revision 2 fixes
+
+- Automatically remove disconnected VPN services from the replaced upstream
+  Coder installation and normalize the replacement profile to **Coder** when
+  that name is available.
+- Clarify which exclusion presets apply across all folders and only show
+  selected or covered patterns as enabled. Optimize narrower rules covered by
+  selected tree-wide presets.
+- Allow an exclusion migration when every reported scan problem is under a
+  reviewed new exclusion (for example, absolute links in `.codex/tmp`). Keep
+  the replacement paused for review and continue blocking unresolved conflicts,
+  transition failures and scan problems outside the rules.
+
 ## Fork features
 
 - **Git metadata synchronization per folder.** Opt in from the normal File Sync

@@ -84,6 +84,60 @@ extension FileSyncDaemonTests {
     }
 
     @Test
+    func migrationAllowsOnlyScanProblemsCoveredByNewRules() async throws {
+        let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
+        let alpha = mutagenAlphaDirectory
+        let beta = mutagenBetaDirectory
+        let paths = [alpha, beta].map { $0.appending(path: ".codex/tmp/absolute-link") }
+        let target = tempDir.appending(path: "outside").path()
+        for path in paths {
+            try FileManager.default.createDirectory(
+                at: path.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try FileManager.default.createSymbolicLink(atPath: path.path(), withDestinationPath: target)
+        }
+        try await daemon.createSession(arg: .init(
+            alpha: .init(path: alpha.path(), protocolKind: .local),
+            beta: .init(path: beta.path(), protocolKind: .local)
+        ))
+        #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
+            await daemon.refreshSessions()
+            guard let session = daemon.sessionState.first, case .ok = session.status else { return false }
+            return session.endpointsConnected && session.errors.contains {
+                if case let .problem(_, .scan, path, _) = $0 { return path == ".codex/tmp/absolute-link" }
+                return false
+            }
+        })
+        let original = try #require(daemon.sessionState.first)
+        await #expect(throws: DaemonError.self) {
+            try await daemon.stageExclusionMigration(
+                id: original.id, expectedPatterns: [], patterns: ["/.cache"], syncsVCSMetadata: false
+            )
+        }
+        #expect(daemon.sessionState.map(\.id) == [original.id])
+        try await daemon.stageExclusionMigration(
+            id: original.id, expectedPatterns: [], patterns: ["/.*", "!/.git"], syncsVCSMetadata: false
+        )
+        let staged = try #require(daemon.sessionState.first)
+        #expect(daemon.sessionState.count == 1)
+        #expect(staged.status.isResumable)
+        #expect(staged.exclusionPatterns == ["/.*", "!/.git"])
+        for path in paths {
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: path.path()) == target)
+        }
+        try await daemon.resumeSessions(ids: [staged.id])
+        #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
+            await daemon.refreshSessions()
+            guard let session = daemon.sessionState.first, case .ok = session.status else { return false }
+            return session.endpointsConnected && session.errors.isEmpty
+        })
+        for path in paths {
+            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: path.path()) == target)
+        }
+        try await daemon.deleteSessions(ids: [staged.id])
+    }
+
+    @Test
     func interruptedExclusionMigrationKeepsOneWriter() async throws {
         let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
         try await daemon.createSession(arg: .init(

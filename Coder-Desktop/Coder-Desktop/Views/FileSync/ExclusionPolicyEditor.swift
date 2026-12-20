@@ -254,7 +254,8 @@ extension ExclusionPolicyEditor {
                         systemImage: "checkmark.circle"
                     ).font(.caption).foregroundStyle(.secondary)
                 } else {
-                    Text("\(group.policy.rawValue.capitalized) · \(group.scope.rawValue) · " +
+                    let scope = group.scope == .tree ? "All folders" : "Home only"
+                    Text("\(group.policy.rawValue.capitalized) · \(scope) · " +
                         "\(group.patterns.count) \(group.patterns.count == 1 ? "pattern" : "patterns")")
                         .font(.caption).foregroundStyle(.secondary)
                     if !covered.isEmpty {
@@ -285,7 +286,7 @@ extension ExclusionPolicyEditor {
             Text(pattern).font(.caption.monospaced()).textSelection(.enabled)
         } else {
             Toggle(pattern, isOn: Binding(
-                get: { !disabledPatterns.contains(pattern) },
+                get: { groups.contains(group.id) && !disabledPatterns.contains(pattern) },
                 set: { enabled in
                     if enabled {
                         disabledPatterns.remove(pattern)

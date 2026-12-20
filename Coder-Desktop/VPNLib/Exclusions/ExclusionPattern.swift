@@ -62,6 +62,25 @@ public struct ExclusionPattern: Sendable {
         return try patterns.map { try Self($0, allowingHomeHiddenPair: !reserved.isEmpty) }
     }
 
+    /// Evaluate every ancestor of a reported Mutagen path. An excluded
+    /// directory also excludes its descendants. Conservatively refuse paths
+    /// touched by a negation, which may reopen part of the ignored tree.
+    static func excludesProblemPath(_ path: String, using patterns: [Self]) -> Bool {
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !components.isEmpty, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." })
+        else { return false }
+        var excluded = false
+        var prefix = ""
+        for component in components {
+            prefix += prefix.isEmpty ? String(component) : "/" + component
+            for pattern in patterns where pattern.matches(prefix) {
+                if pattern.negated { return false }
+                excluded = true
+            }
+        }
+        return excluded
+    }
+
     public func matches(_ relativePath: String) -> Bool {
         let path = leafMatch ? relativePath.split(separator: "/").last.map(String.init) ?? "" : relativePath
         return expression.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil
