@@ -21,7 +21,7 @@ jobs:
     if: github.repository == 'RicAlexM/coder-desktop-macos'
     name: Analyze (${{ matrix.language }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 45
     env:
       GIT_TERMINAL_PROMPT: "0"
     permissions:
@@ -33,7 +33,7 @@ jobs:
       matrix:
         include:
           - language: swift
-            runner: macos-26
+            runner: macos-26-intel
             build-mode: manual
           - language: actions
             runner: ubuntu-latest
@@ -61,6 +61,7 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
+          uname -m
           sysctl hw.ncpu hw.memsize
           df -h "$RUNNER_TEMP"
 
@@ -75,11 +76,12 @@ jobs:
           DEPENDENCY_HASH: ${{ hashFiles('Coder-Desktop/Package.resolved', 'Coder-Desktop/Proto/**', 'Coder-Desktop/project.yml', 'Makefile', 'mise.toml', 'mise.lock') }}
         run: |
           toolchain=$( { sw_vers -buildVersion; xcodebuild -version; xcrun swiftc --version; } | shasum -a 256 | cut -c1-16 )
-          echo "key=swift-compiled-rosetta-arm64-v1-$toolchain-$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+          echo "key=swift-compiled-intel-arm64-v1-$toolchain-$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled Swift package cache
         if: matrix.language == 'swift'
         id: swift-cache
+        continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: ${{ steps.swift-cache-key.outputs.key }}
@@ -103,13 +105,13 @@ jobs:
             -disableAutomaticPackageResolution \
             -scmProvider system -packageAuthorizationProvider netrc
 
-      # Build the dependencies in the same Rosetta/ARM64 environment as the tracer.
-      # A second build recompiles the application targets using the warm dependencies.
+      # Build the dependencies on the Intel host before enabling tracing.
+      # Both builds target ARM64, with native x86-64 build-time plug-ins.
       - name: Prepare native build dependencies
         if: matrix.language == 'swift'
-        timeout-minutes: 35
+        timeout-minutes: 20
         run: |
-          arch -x86_64 /usr/bin/xcodebuild \
+          xcodebuild \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
             -scheme 'Coder Desktop' \
             -configuration Debug -destination 'generic/platform=macOS' \
@@ -118,7 +120,7 @@ jobs:
             -disableAutomaticPackageResolution -skipPackageUpdates \
             -scmProvider system -packageAuthorizationProvider netrc \
             -skipMacroValidation -skipPackagePluginValidation \
-            -jobs 2 -showBuildTimingSummary \
+            -jobs 3 -showBuildTimingSummary \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
             build
@@ -136,6 +138,7 @@ jobs:
       # Save before tracing, even if the later security analysis fails. PR jobs may restore caches but never save them.
       - name: Save compiled Swift package cache
         if: matrix.language == 'swift' && steps.swift-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: ${{ steps.swift-cache-key.outputs.key }}
@@ -153,17 +156,17 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
           queries: security-extended
-          # Native compilation and the Swift extractor must fit into the 7 GB hosted runner.
-          ram: ${{ matrix.language == 'swift' && '3072' || '' }}
-          threads: ${{ matrix.language == 'swift' && '1' || '' }}
+          # The standard Intel runner has 14 GB RAM and four CPUs.
+          ram: ${{ matrix.language == 'swift' && '6144' || '' }}
+          threads: ${{ matrix.language == 'swift' && '2' || '' }}
 
-      # The CodeQL tracer runs under Rosetta; use the generic destination and compile ARM64 explicitly.
+      # Trace the ARM64 application build on the Intel runner without Rosetta.
       - name: Build Coder Desktop for Swift analysis
         if: matrix.language == 'swift'
         shell: bash
-        timeout-minutes: 40
+        timeout-minutes: 20
         env:
-          SWIFTPM_MAX_CONCURRENT_OPERATIONS: '1'
+          SWIFTPM_MAX_CONCURRENT_OPERATIONS: '2'
         run: |
           xcodebuild \
             -project Coder-Desktop/Coder-Desktop.xcodeproj \
@@ -175,7 +178,7 @@ jobs:
             -scmProvider system -packageAuthorizationProvider netrc \
             -skipMacroValidation \
             -skipPackagePluginValidation \
-            -jobs 1 -showBuildTimingSummary \
+            -jobs 2 -showBuildTimingSummary \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEPLOYMENT_LOCATION=NO \
             build
@@ -186,8 +189,8 @@ jobs:
         with:
           category: /language:${{ matrix.language }}
           upload: ${{ matrix.language == 'swift' && 'failure-only' || 'always' }}
-          ram: ${{ matrix.language == 'swift' && '4608' || '' }}
-          threads: ${{ matrix.language == 'swift' && '2' || '' }}
+          ram: ${{ matrix.language == 'swift' && '8192' || '' }}
+          threads: ${{ matrix.language == 'swift' && '4' || '' }}
 
       - name: Verify Swift application source coverage
         if: matrix.language == 'swift'
