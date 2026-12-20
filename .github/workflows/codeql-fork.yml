@@ -68,6 +68,29 @@ jobs:
         if: matrix.language == 'swift'
         run: make
 
+      - name: Identify the Swift dependency cache
+        if: matrix.language == 'swift'
+        id: swift-cache-key
+        env:
+          DEPENDENCY_HASH: ${{ hashFiles('Coder-Desktop/Package.resolved', 'Coder-Desktop/Proto/**', 'Coder-Desktop/project.yml', 'Makefile', 'mise.toml', 'mise.lock') }}
+        run: |
+          toolchain=$( { sw_vers -buildVersion; xcodebuild -version; xcrun swiftc --version; } | shasum -a 256 | cut -c1-16 )
+          echo "key=swift-compiled-rosetta-arm64-v1-$toolchain-$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled Swift package cache
+        if: matrix.language == 'swift'
+        id: swift-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.swift-cache-key.outputs.key }}
+          path: |
+            ${{ runner.temp }}/swift-packages
+            ${{ runner.temp }}/codeql-deriveddata/Build
+            ${{ runner.temp }}/codeql-deriveddata/ModuleCache.noindex
+            ${{ runner.temp }}/codeql-deriveddata/SDKStatCaches.noindex
+            ${{ runner.temp }}/codeql-deriveddata/SDKExplicitPrecompiledModules
+            ${{ runner.temp }}/codeql-deriveddata/info.plist
+
       - name: Resolve locked Swift packages
         if: matrix.language == 'swift'
         timeout-minutes: 10
@@ -103,6 +126,26 @@ jobs:
           project_intermediates="$RUNNER_TEMP/codeql-deriveddata/Build/Intermediates.noindex/Coder-Desktop.build"
           test -d "$project_intermediates"
           rm -rf -- "$project_intermediates"
+          # Remove first-party compiled products; the cache should retain dependencies and build metadata.
+          products="$RUNNER_TEMP/codeql-deriveddata/Build/Products/Debug"
+          rm -rf -- "$products/Coder Desktop.app" "$products/Coder_Desktop.swiftmodule" \
+            "$products/CoderSDK.framework" "$products/VPNLib.framework" \
+            "$products/com.coder.Coder-Desktop.Helper" "$products/com_coder_Coder_Desktop_Helper.swiftmodule" \
+            "$products/com.coder.Coder-Desktop.VPN.systemextension" "$products/com_coder_Coder_Desktop_VPN.swiftmodule"
+
+      # Save before tracing, even if the later security analysis fails. PR jobs may restore caches but never save them.
+      - name: Save compiled Swift package cache
+        if: matrix.language == 'swift' && steps.swift-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.swift-cache-key.outputs.key }}
+          path: |
+            ${{ runner.temp }}/swift-packages
+            ${{ runner.temp }}/codeql-deriveddata/Build
+            ${{ runner.temp }}/codeql-deriveddata/ModuleCache.noindex
+            ${{ runner.temp }}/codeql-deriveddata/SDKStatCaches.noindex
+            ${{ runner.temp }}/codeql-deriveddata/SDKExplicitPrecompiledModules
+            ${{ runner.temp }}/codeql-deriveddata/info.plist
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
