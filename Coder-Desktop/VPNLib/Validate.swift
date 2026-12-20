@@ -45,6 +45,7 @@ public class Validator {
     private static let expectedIdentifier = "com.coder.cli"
     /// The Coder team identifier
     private static let expectedTeamIdentifier = "4399GN35BJ"
+    private static let xpcPeerTeamIdentifier = "4399GN35BJ"
 
     /// Apple-issued certificate chain
     public static let anchorRequirement = "anchor apple generic"
@@ -121,5 +122,5 @@ public class Validator {
     }
 
     public static let xpcPeerRequirement = anchorRequirement +
-        " and certificate leaf[subject.OU] = \"" + expectedTeamIdentifier + "\"" // Signed by the Coder team
+        " and certificate leaf[subject.OU] = \"" + xpcPeerTeamIdentifier + "\"" // Signed by the application team
 }

@@ -27,7 +27,8 @@ paths = [
     Path("scripts/build.sh"),
     Path("Coder-Desktop/VPN/Info.plist"),
     HELPER / f"{OLD_IDENTIFIER}.Helper.plist",
-    *Path("Coder-Desktop").rglob("*.swift"),
+    Path("Coder-Desktop/VPNLib/XPC.swift"),
+    HELPER / "Manager.swift",
     *Path("scripts/signing/entitlements").glob("*.plist"),
 ]
 for path in paths:
@@ -62,6 +63,11 @@ def replace(path, before, after):
         raise ValueError(f"Fork configuration needs review: {path}: {before}")
     path.write_text(original.replace(before, after))
 
+# The downloaded upstream Coder CLI retains its official signing requirement.
+replace(Path("Coder-Desktop/VPNLib/Validate.swift"),
+        f'private static let xpcPeerTeamIdentifier = "{OLD_TEAM}"',
+        f'private static let xpcPeerTeamIdentifier = "{TEAM}"')
+replace(APP / "VPN/NetworkExtension.swift", 'tm.localizedDescription = "Coder"', 'tm.localizedDescription = "Coder Fork"')
 replace(APP / "Coder_DesktopApp.swift", 'title: "Coder Desktop",', 'title: "Coder Desktop Fork",')
 replace(Path("Coder-Desktop/VPNLib/FileSync/FileSyncDaemon.swift"),
         '.appending(path: "Coder Desktop").appending(path: "Mutagen")',
