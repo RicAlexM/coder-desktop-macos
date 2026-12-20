@@ -5,6 +5,7 @@ import argparse
 import re
 import shlex
 import subprocess
+import time
 from pathlib import Path
 
 TARGETS = {
@@ -90,7 +91,9 @@ def main():
             if arg != "-incremental"
         ]
         print(f"Tracing complete compilation of {target}", flush=True)
+        started = time.monotonic()
         subprocess.run(command, cwd=cwd, check=True)
+        print(f"Finished tracing {target} in {time.monotonic() - started:.1f} seconds.", flush=True)
 
 
 if __name__ == "__main__":
