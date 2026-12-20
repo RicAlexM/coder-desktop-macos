@@ -108,6 +108,7 @@ struct ExclusionFolderReview: View {
                         Text(match.rule.pattern + " · " + ByteCountFormatter.string(
                             fromByteCount: Int64(clamping: match.allocatedBytes), countStyle: .file
                         )).font(.caption).foregroundStyle(.secondary)
+                        Text("\(match.entryCount) entries included in this estimate").font(.caption2)
                         if match.overlaps > 0 { Text("Overlapping rules counted once").font(.caption2) }
                     }
                 }.listStyle(.bordered)

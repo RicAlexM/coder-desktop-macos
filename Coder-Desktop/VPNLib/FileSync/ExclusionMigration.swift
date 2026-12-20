@@ -49,16 +49,44 @@ public extension MutagenDaemon {
                   let backup = replacement.rawSession.labels[FileSyncSession.exclusionBackupLabel]
             else { throw .sessionUpdateFailure("Resolve the previous paused migration first.") }
             try verifyExclusionBackup(id: backup, original: original)
+            try verifyExclusionReplacement(replacement, original: original, patterns: patterns, backup: backup)
             return replacement.id
         }
         guard case .ok = original.status, original.errors.isEmpty, original.endpointsConnected else {
             throw .sessionUpdateFailure("Both endpoints must be connected and watching without conflicts.")
         }
         let backup = try saveExclusionBackup(original: original)
-        return try await createMetadataReplacement(
+        let replacementID = try await createMetadataReplacement(
             original: original, syncsVCSMetadata: syncsVCSMetadata, shouldResume: false,
             exclusionPatterns: patterns, exclusionBackup: backup, promptCallback: promptCallback
         )
+        guard let replacement = sessionState.first(where: { $0.id == replacementID }) else {
+            throw .sessionUpdateFailure("The replacement configuration could not be retrieved.")
+        }
+        try verifyExclusionReplacement(replacement, original: original, patterns: patterns, backup: backup)
+        return replacementID
+    }
+
+    private func verifyExclusionReplacement(
+        _ replacement: FileSyncSession, original: FileSyncSession, patterns: [String], backup: String
+    ) throws(DaemonError) {
+        var expected = original.rawSession.configuration
+        expected.ignores = patterns
+        expected.ignoreSyntax = .mutagen
+        var labels = original.rawSession.labels
+        labels[FileSyncSession.replacesSessionLabel] = original.id
+        labels[FileSyncSession.resumeReplacementLabel] = "false"
+        labels[FileSyncSession.exclusionBackupLabel] = backup
+        let actual = replacement.rawSession
+        guard actual.paused, actual.configuration == expected, actual.alpha == original.rawSession.alpha,
+              actual.beta == original.rawSession.beta,
+              actual.configurationAlpha == original.rawSession.configurationAlpha,
+              actual.configurationBeta == original.rawSession.configurationBeta,
+              actual.name == original.rawSession.name,
+              actual.labels == labels
+        else {
+            throw .sessionUpdateFailure("The paused replacement configuration does not match the reviewed rules.")
+        }
     }
 
     internal func validateExclusions(patterns: [String], alpha: String, beta: String) throws(DaemonError) {

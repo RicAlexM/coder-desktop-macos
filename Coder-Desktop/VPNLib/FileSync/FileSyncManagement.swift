@@ -157,10 +157,11 @@ public extension MutagenDaemon {
             $0.alpha = original.rawSession.alpha
             $0.beta = original.rawSession.beta
             $0.configuration = original.rawSession.configuration
-            $0.configuration.ignoreVcsmode = syncsVCSMetadata ? .propagate : .ignore
             if let exclusionPatterns {
                 $0.configuration.ignores = exclusionPatterns
                 $0.configuration.ignoreSyntax = .mutagen
+            } else {
+                $0.configuration.ignoreVcsmode = syncsVCSMetadata ? .propagate : .ignore
             }
             $0.configurationAlpha = original.rawSession.configurationAlpha
             $0.configurationBeta = original.rawSession.configurationBeta
