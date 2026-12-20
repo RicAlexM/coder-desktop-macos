@@ -27,8 +27,8 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
             Text(session.alphaPath).font(.caption).foregroundStyle(.secondary)
             if let receipt {
                 trashReview(receipt)
-            } else if let preview {
-                previewReview(preview)
+            } else if preview != nil {
+                previewReview
             } else {
                 Text("Check local files excluded by this folder’s active rules against the workspace copy.")
                     .foregroundStyle(.secondary)
@@ -67,7 +67,7 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
         }
     }
 
-    private func previewReview(_ preview: LocalReclaimPreview) -> some View {
+    private var previewReview: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Only files with a verified workspace copy can be selected. " +
                 "Move them to Trash before permanently removing them.")
@@ -81,17 +81,14 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
                 }
                 .disabled(eligible.isEmpty || busy)
             }
-            if preview.items.isEmpty {
-                ContentUnavailableView("No excluded local files", systemImage: "externaldrive")
+            if eligible.isEmpty {
+                ContentUnavailableView("No verified local files to reclaim", systemImage: "externaldrive")
                     .frame(height: 140)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(preview.items) { item in
+                        ForEach(eligible) { item in
                             previewRow(item)
-                        }
-                        ForEach(preview.warnings, id: \.self) { warning in
-                            Text(warning).font(.caption).foregroundStyle(.secondary)
                         }
                     }.padding(8)
                 }.frame(height: 250)
@@ -115,15 +112,10 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
                     }
                 }
             )) {
-                VStack(alignment: .leading) {
-                    Text(item.path).font(.system(.body, design: .monospaced))
-                    if let issue = item.issue {
-                        Text(issue).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+                Text(item.path).font(.system(.body, design: .monospaced))
             }
             .toggleStyle(.checkbox)
-            .disabled(!item.eligible || busy)
+            .disabled(busy)
             Spacer()
             Text(formatted(item.allocatedBytes)).foregroundStyle(.secondary)
         }
@@ -150,9 +142,14 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
         }
     }
 
+    private var closeLabel: String {
+        guard let receipt else { return "Cancel" }
+        return receipt.items.isEmpty ? "Close" : "Keep in Trash"
+    }
+
     private var footer: some View {
         HStack {
-            Button(receipt == nil ? "Cancel" : "Close") { dismiss() }.disabled(busy)
+            Button(closeLabel) { dismiss() }.disabled(busy)
             Spacer()
             if let receipt {
                 if !completed {
