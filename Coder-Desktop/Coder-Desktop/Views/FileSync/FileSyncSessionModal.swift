@@ -17,6 +17,8 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     @State private var pickingRemote: Bool = false
 
     @State private var lastPromptMessage: String?
+    @State private var metadataReview: GitMetadataPreflight?
+    @State private var metadataCheckError: String?
 
     private var selectedAgent: Agent? {
         vpn.menuState.agents.values.first { $0.primaryHost == remoteHostname }
@@ -116,7 +118,25 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
             set: { if !$0 { createError = nil } }
         )) {} message: {
             Text(createError?.description ?? "An unknown error occurred.")
-        }.sheet(isPresented: $pickingRemote) {
+        }
+        .alert("Git metadata check failed", isPresented: Binding(
+            get: { metadataCheckError != nil },
+            set: { if !$0 { metadataCheckError = nil } }
+        )) {
+            Button("Cancel", role: .cancel) {}
+            Button("Enable without checking") { Task { await submit(skipMetadataCheck: true) } }
+        } message: {
+            Text(metadataCheckError ?? "The metadata could not be compared.")
+        }
+        .sheet(item: $metadataReview) { report in
+            GitMetadataConflictReview(
+                report: report,
+                resolve: { resolutions in try await resolveMetadata(report, resolutions: resolutions) },
+                enable: { metadataReview = nil; Task { await submit() } },
+                enableWithConflicts: { metadataReview = nil; Task { await submit(skipMetadataCheck: true) } }
+            )
+        }
+        .sheet(isPresented: $pickingRemote) {
             FilePicker(host: remoteHostname!, outputAbsPath: $remotePath)
                 .frame(width: 300, height: 400)
         }
@@ -128,7 +148,47 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
             agent.hosts.contains { $0.caseInsensitiveCompare(existingSession.agentHost) == .orderedSame }
     }
 
-    func submit() async {
+    private func resolveMetadata(
+        _ report: GitMetadataPreflight, resolutions: [String: GitMetadataResolution]
+    ) async throws -> [GitMetadataBackup] {
+        guard let remoteHostname, let agent = selectedAgent else { throw DaemonError.daemonNotRunning }
+        // The original ignored session can stay active: it ignores .git and the backup is outside its root.
+        let originalID = endpointsAreUnchanged(for: agent) && existingSession?.syncsVCSMetadata == false
+            ? existingSession?.id : nil
+        let otherSessions = fileSync.sessionState.filter { $0.id != originalID }
+        return try await report.resolve(
+            alpha: .init(path: localPath, protocolKind: .local),
+            beta: .init(path: remotePath, protocolKind: .ssh(host: remoteHostname)),
+            resolutions: resolutions,
+            localProtectedPaths: otherSessions.map(\.alphaPath),
+            remoteProtectedPaths: otherSessions.filter { session in
+                agent.hosts.contains { host in host.caseInsensitiveCompare(session.agentHost) == .orderedSame }
+            }.map(\.betaPath)
+        )
+    }
+
+    private func checkMetadataIfNeeded(for agent: Agent, host: String) async -> Bool {
+        guard syncsVCSMetadata, existingSession?.syncsVCSMetadata != true || !endpointsAreUnchanged(for: agent) else {
+            return true
+        }
+        lastPromptMessage = "Checking Git metadata…"
+        do {
+            let report = try await fileSync.inspectGitMetadata(
+                alpha: .init(path: localPath, protocolKind: .local),
+                beta: .init(path: remotePath, protocolKind: .ssh(host: host))
+            )
+            if !report.conflicts.isEmpty {
+                metadataReview = report
+                return false
+            }
+            return true
+        } catch {
+            metadataCheckError = error.localizedDescription
+            return false
+        }
+    }
+
+    func submit(skipMetadataCheck: Bool = false) async {
         createError = nil
         guard let remoteHostname, let agent = selectedAgent else { return }
         loading = true
@@ -137,6 +197,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
             lastPromptMessage = nil
         }
 
+        if !skipMetadataCheck, await !checkMetadataIfNeeded(for: agent, host: remoteHostname) { return }
         do throws(DaemonError) {
             if let existingSession, endpointsAreUnchanged(for: agent) {
                 try await fileSync.updateSessionMetadata(

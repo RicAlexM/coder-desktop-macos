@@ -16,6 +16,10 @@
 
         func refreshSessions() async {}
 
+        func inspectGitMetadata(alpha _: Endpoint, beta _: Endpoint) async throws -> GitMetadataPreflight {
+            .empty
+        }
+
         func tryStart() async {
             state = .running
         }

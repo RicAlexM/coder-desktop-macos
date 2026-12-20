@@ -272,7 +272,7 @@ public struct CreateSyncSessionRequest {
     }
 }
 
-public struct Endpoint {
+public struct Endpoint: Sendable {
     public let path: String
     public let protocolKind: ProtocolKind
 
@@ -281,7 +281,7 @@ public struct Endpoint {
         self.protocolKind = protocolKind
     }
 
-    public enum ProtocolKind {
+    public enum ProtocolKind: Sendable {
         case local
         case ssh(host: String)
     }

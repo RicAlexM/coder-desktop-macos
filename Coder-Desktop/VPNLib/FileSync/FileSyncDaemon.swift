@@ -24,10 +24,17 @@ public protocol FileSyncDaemon: ObservableObject {
         syncsVCSMetadata: Bool,
         promptCallback: (@MainActor (String) -> Void)?
     ) async throws(DaemonError)
+    func inspectGitMetadata(alpha: Endpoint, beta: Endpoint) async throws -> GitMetadataPreflight
     func deleteSessions(ids: [String]) async throws(DaemonError)
     func pauseSessions(ids: [String]) async throws(DaemonError)
     func resumeSessions(ids: [String]) async throws(DaemonError)
     func resetSessions(ids: [String]) async throws(DaemonError)
+}
+
+public extension FileSyncDaemon {
+    func inspectGitMetadata(alpha: Endpoint, beta: Endpoint) async throws -> GitMetadataPreflight {
+        try await GitMetadataPreflight.inspect(alpha: alpha, beta: beta)
+    }
 }
 
 /// File Sync related code is in VPNLib to workaround a linking issue
