@@ -7,6 +7,7 @@ struct GitMetadataConflictReview: View {
     let enable: () -> Void
     let enableWithConflicts: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var expandedRepositories = Set<String>()
     @State private var resolutions: [String: GitMetadataResolution] = [:]
     @State private var backups: [GitMetadataBackup]?
     @State private var errorMessage: String?
@@ -70,12 +71,19 @@ struct GitMetadataConflictReview: View {
             Text(conflict.id).font(.headline).textSelection(.enabled)
             Text("\(conflict.differingPaths.count) differing metadata entries")
                 .font(.caption).foregroundStyle(.secondary)
-            if !conflict.differingPaths.isEmpty {
-                DisclosureGroup("View differences") {
-                    ForEach(conflict.differingPaths, id: \.self) { path in
-                        Text(path.isEmpty ? ".git" : path).font(.caption).textSelection(.enabled)
+            let expanded = expandedRepositories.contains(conflict.id)
+            let visiblePaths = expanded ? conflict.differingPaths : Array(conflict.differingPaths.prefix(5))
+            ForEach(visiblePaths, id: \.self) { path in
+                Text(path.isEmpty ? ".git" : path).font(.caption).textSelection(.enabled)
+            }
+            if conflict.differingPaths.count > 5 {
+                Button(expanded ? "Show fewer paths" : "Show all \(conflict.differingPaths.count) paths") {
+                    if expanded {
+                        expandedRepositories.remove(conflict.id)
+                    } else {
+                        expandedRepositories.insert(conflict.id)
                     }
-                }
+                }.buttonStyle(.link)
             }
             if !conflict.supportsBackupResolution {
                 Text("Metadata links or special files require manual resolution.")

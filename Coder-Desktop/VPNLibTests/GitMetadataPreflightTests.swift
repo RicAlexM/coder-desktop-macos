@@ -22,11 +22,11 @@ struct GitMetadataPreflightTests {
         try content.write(to: metadata.appending(path: "HEAD"), atomically: true, encoding: .utf8)
     }
 
+    private var alpha: Endpoint { .init(path: local.path(percentEncoded: false), protocolKind: .local) }
+    private var beta: Endpoint { .init(path: remote.path(percentEncoded: false), protocolKind: .local) }
+
     private func inspect() async throws -> GitMetadataPreflight {
-        try await GitMetadataPreflight.inspect(
-            alpha: .init(path: local.path(), protocolKind: .local),
-            beta: .init(path: remote.path(), protocolKind: .local)
-        )
+        try await GitMetadataPreflight.inspect(alpha: alpha, beta: beta)
     }
 
     @Test
@@ -44,14 +44,14 @@ struct GitMetadataPreflightTests {
         #expect(conflict.differingPaths == ["HEAD"])
         #expect(conflict.supportsBackupResolution)
         let backups = try await report.resolve(
-            alpha: .init(path: local.path(), protocolKind: .local),
-            beta: .init(path: remote.path(), protocolKind: .local), resolutions: [conflict.id: .keepLocal]
+            alpha: alpha, beta: beta, resolutions: [conflict.id: .keepLocal]
         )
         let backup = try #require(backups.first)
         #expect(backup.endpoint == "Workspace")
         let backupHead = URL(filePath: backup.path).appending(path: "HEAD")
         #expect(try String(contentsOf: backupHead, encoding: .utf8) == "remote tip")
-        #expect(!FileManager.default.fileExists(atPath: remote.appending(path: "conflicting repo/.git").path()))
+        let remoteMetadata = remote.appending(path: "conflicting repo/.git").path(percentEncoded: false)
+        #expect(!FileManager.default.fileExists(atPath: remoteMetadata))
         let localHead = local.appending(path: "conflicting repo/.git/HEAD")
         #expect(try String(contentsOf: localHead, encoding: .utf8) == "local tip")
         #expect(try await inspect().conflicts.isEmpty)
@@ -64,15 +64,13 @@ struct GitMetadataPreflightTests {
         try write("remote tip", repository: "repo", root: remote)
         let stale = try await inspect()
         try write("changed tip", repository: "repo", root: remote)
-        let alpha = Endpoint(path: local.path(), protocolKind: .local)
-        let beta = Endpoint(path: remote.path(), protocolKind: .local)
         await #expect(throws: GitMetadataPreflightError.self) {
             try await stale.resolve(alpha: alpha, beta: beta, resolutions: ["repo/.git": .keepLocal])
         }
         let current = try await inspect()
         await #expect(throws: GitMetadataPreflightError.self) {
             try await current.resolve(
-                alpha: alpha, beta: beta, resolutions: ["repo/.git": .keepLocal], remoteProtectedPaths: [remote.path()]
+                alpha: alpha, beta: beta, resolutions: ["repo/.git": .keepLocal], remoteProtectedPaths: [beta.path]
             )
         }
         #expect(try String(contentsOf: remote.appending(path: "repo/.git/HEAD"), encoding: .utf8) == "changed tip")
