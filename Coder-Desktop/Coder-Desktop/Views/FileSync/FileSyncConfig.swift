@@ -133,7 +133,7 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
                 Button {
                     showingExclusionSettings = true
                 } label: {
-                    Label("Exclusion Settings…", systemImage: "gearshape")
+                    Label("Exclusion Settings", systemImage: "gearshape")
                         .padding(.horizontal, 10)
                         .frame(height: Theme.Size.tableFooterIconSize)
                 }
