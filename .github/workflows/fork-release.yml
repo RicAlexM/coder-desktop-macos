@@ -41,6 +41,7 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       parent: ${{ steps.plan.outputs.parent }}
       commit: ${{ steps.plan.outputs.commit }}
+      archive_commit: ${{ steps.plan.outputs.archive_commit }}
       previous: ${{ steps.plan.outputs.previous }}
       upstream_commit: ${{ steps.plan.outputs.upstream_commit }}
       version: ${{ steps.plan.outputs.version }}
@@ -80,7 +81,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
-        run: python3 -B scripts/fork-release/validate.py
+          ARCHIVE_COMMIT: ${{ needs.plan.outputs.archive_commit }}
+        run: |
+          python3 -B scripts/fork-release/validate.py
+          if [[ "$ARCHIVE_COMMIT" != "$RELEASE_COMMIT" ]]; then
+            RELEASE_COMMIT="$ARCHIVE_COMMIT" python3 -B scripts/fork-release/validate.py
+          fi
 
   build:
     needs: plan
@@ -169,7 +175,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           BUILD_VERSION: ${{ needs.plan.outputs.build }}
-          SOURCE_COMMIT: ${{ needs.plan.outputs.commit }}
+          SOURCE_COMMIT: ${{ needs.plan.outputs.archive_commit }}
           APPLE_APPLICATION_P12: ${{ secrets.APPLE_APPLICATION_P12 }}
           APPLE_APPLICATION_P12_PASSWORD: ${{ secrets.APPLE_APPLICATION_P12_PASSWORD }}
           APPLE_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12 }}

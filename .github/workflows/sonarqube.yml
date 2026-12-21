@@ -55,6 +55,14 @@ jobs:
           "$RUNNER_TEMP/sonar-python/bin/python" -m coverage run --branch --source=scripts --omit='*/test_*.py' -m unittest discover -s scripts/tests
           "$RUNNER_TEMP/sonar-python/bin/python" -m coverage xml -o coverage-reports/coverage.xml
 
+      - name: Run installer JavaScript tests and generate coverage
+        run: |
+          node --test --experimental-test-coverage \
+            --test-coverage-include='scripts/fork-release/quit-coder-client.js' \
+            --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=lcov --test-reporter-destination=coverage-reports/installer-quit.lcov \
+            scripts/tests/test_quit_coder_client.cjs
+
       - name: Scan and evaluate quality gate
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:

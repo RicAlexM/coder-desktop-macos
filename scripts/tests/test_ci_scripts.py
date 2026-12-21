@@ -366,11 +366,26 @@ class ReleaseRecoveryTests(TemporaryTest):
         self.assertEqual(values["tag"], "v0.8.6-rev.1")
         self.assertEqual(values["build"], "0.8.6.30001")
         self.assertEqual(values["commit"], self.head)
+        self.assertEqual(values["archive_commit"], self.head)
         with patch.dict(os.environ, {"RELEASE_MODE": "automatic", "GITHUB_OUTPUT": str(output), "RECOVERY_RUN_ID": ""}), \
                 patch.object(plan, "releases", side_effect=[[], upstream]), \
                 patch.object(plan, "command", side_effect=["", self.head, self.source]), \
                 patch.object(plan.subprocess, "run", return_value=Mock(returncode=1)):
             plan.main()
+
+    def test_recovery_validates_and_targets_the_packaging_commit(self):
+        output = self.root / "recovery-output"
+        upstream = [{"tag_name": "v0.8.6", "draft": False, "prerelease": False}]
+        with patch.dict(os.environ, {"RELEASE_MODE": "revision", "GITHUB_OUTPUT": str(output), "RECOVERY_RUN_ID": "123"}), \
+                patch.object(plan, "releases", side_effect=[[], upstream]), \
+                patch.object(plan, "command", side_effect=["", self.head, self.source]), \
+                patch.object(plan, "recovery_commit", return_value=self.source), \
+                patch.object(plan.subprocess, "run", return_value=Mock(returncode=0)):
+            plan.main()
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(values["commit"], self.head)
+        self.assertEqual(values["archive_commit"], self.source)
+        self.assertEqual(values["recovery_run"], "123")
 
     def test_upstream_releases_api_is_paginated(self):
         with patch.object(plan, "command", return_value='[[{"tag_name":"v0.8.6"}],[{"tag_name":"v0.8.7"}]]'):

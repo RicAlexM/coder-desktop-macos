@@ -134,15 +134,16 @@ def main():
         return
     parent, revision, tag = selected
     commit = command("git", "rev-parse", "HEAD")
+    archive_commit = commit
     recovery_run = os.environ.get("RECOVERY_RUN_ID", "")
     if recovery_run:
-        commit = recovery_commit(recovery_run, commit)
+        archive_commit = recovery_commit(recovery_run, commit)
     subprocess.run([
         "git", "fetch", "--no-tags", f"https://github.com/{UPSTREAM}.git",
         f"refs/tags/{parent}:refs/upstream-release/{parent}",
     ], check=True)
     upstream_commit = command("git", "rev-parse", f"refs/upstream-release/{parent}^{{commit}}")
-    if subprocess.run(["git", "merge-base", "--is-ancestor", upstream_commit, commit]).returncode:
+    if subprocess.run(["git", "merge-base", "--is-ancestor", upstream_commit, archive_commit]).returncode:
         print(f"Waiting for upstream sync to incorporate {parent}.")
         return
     if parent in tags and command("git", "rev-parse", f"{parent}^{{commit}}") != upstream_commit:
@@ -157,6 +158,7 @@ def main():
     # Keep the internal build number above prior development and revision-1 installers.
     outputs = {
         "release": "true", "tag": tag, "parent": parent, "commit": commit,
+        "archive_commit": archive_commit,
         "previous": previous_fork_tag(fork, tag), "upstream_commit": upstream_commit,
         "recovery_run": recovery_run, "replacement": str(bool(replacement)).lower(),
         "version": tag[1:], "build": f"{parent[1:]}.{30000 + revision}",

@@ -1,3 +1,4 @@
+/* global ObjC, $ */
 // Run in the application's login session with the application's user credentials.
 ObjC.import("AppKit")
 
