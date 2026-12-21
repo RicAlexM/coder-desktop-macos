@@ -1,3 +1,18 @@
+## Revision 4 improvements
+
+- Apply reviewed exclusion changes and automatically resume an already running
+  sync after its verified replacement is ready.
+- Show local and workspace verification progress, approximate remaining time,
+  excluded disk usage and the amount verified for reclamation.
+- Reclaim matching subtrees even when other files in an excluded directory
+  cannot be verified. Configure workspace-authoritative home-state categories
+  in global, workspace or folder exclusion settings, with an all-home-categories
+  switch. Confirm the choice at reclaim time to remove stale local copies
+  when corresponding workspace files exist. Local-only files and
+  protected Git and Mutagen state remain intact.
+- Clarify that Home Hidden State includes /.mutagen and extend AI Tool State
+  to cover OpenCode data under /.local/share/opencode, including AI history.
+
 ## Revision 3 fix
 
 - Make in-app updates wait for Coder Desktop to finish shutting down and
@@ -35,9 +50,9 @@
   the folder's Git metadata setting.
 - **Exclusion preview and migration.** Inspect matching local paths and estimated
   storage before applying rules. Existing sessions retain their behavior until
-  explicitly migrated. Migrated sessions are paused for review.
-- **Reclaim Local Space.** Preview excluded local paths with a verified matching
-  workspace copy, then confirm moving selected paths to Trash. A second
+  explicitly migrated. Running sessions resume after the reviewed replacement.
+- **Reclaim Local Space.** Preview excluded local paths with verified workspace
+  copies, then confirm moving selected paths to Trash. A second
   confirmation and verification are required for permanent local removal.
 
 ## Fixes and safety improvements

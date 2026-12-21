@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "syntax": "mutagen",
   "autoApply": false,
   "autoCleanup": false,
@@ -291,14 +291,15 @@
         "/.continue",
         "/.codeium",
         "/.aider",
-        "/.kiro"
+        "/.kiro",
+        "/.local/share/opencode"
       ]
     },
     {
       "scope": "home",
       "id": "home_hidden_state",
       "policy": "review",
-      "note": "Exclude dot-prefixed home state for code-sharing workspaces. The paired Git exception preserves the existing VCS setting; nested project dotfiles remain eligible. Existing copies are retained.",
+      "note": "Exclude home dotfiles including /.mutagen, /.local and /.codex. Git metadata follows its own setting; nested project dotfiles stay eligible. Local Mutagen state is protected from reclaim.",
       "patterns": [
         "/.*",
         "!/.git"

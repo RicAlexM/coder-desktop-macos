@@ -202,7 +202,9 @@ public extension MutagenDaemon {
         }
         if shouldResume {
             do {
-                try await resumeSessions(ids: [replacementID])
+                // The original has been retired and the replacement verified.
+                // Skip the public migration-in-progress guard for this internal resume.
+                try await resumeValidatedSessions(ids: [replacementID])
             } catch {
                 throw .sessionUpdateFailure("The replacement was created but could not resume. Resume it in File Sync.")
             }
@@ -277,6 +279,10 @@ public extension MutagenDaemon {
 
     func resumeSessions(ids: [String]) async throws(DaemonError) {
         try await checkNoPendingReplacement(ids: ids)
+        try await resumeValidatedSessions(ids: ids)
+    }
+
+    private func resumeValidatedSessions(ids: [String]) async throws(DaemonError) {
         // Resuming sessions does use prompting, as it may start a new SSH connection
         try await withPrompter(allowPrompts: true) { promptID throws(DaemonError) in
             guard case .running = state else { return }

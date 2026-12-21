@@ -52,7 +52,7 @@ extension FileSyncDaemonTests {
         let staged = try #require(daemon.sessionState.first)
         #expect(daemon.sessionState.count == 1)
         #expect(staged.id != original.id)
-        #expect(staged.status.isResumable)
+        #expect(!staged.rawSession.paused)
         #expect(staged.exclusionPatterns == newRules)
         #expect(staged.syncsVCSMetadata == syncsVCS)
         #expect(try sentinels.map { try Data(contentsOf: $0) } == bytes)
@@ -61,7 +61,6 @@ extension FileSyncDaemonTests {
         let backups = try FileManager.default.contentsOfDirectory(atPath: backupDirectory.path())
         #expect(backups.count == 1)
 
-        try await daemon.resumeSessions(ids: [staged.id])
         try "updated".write(to: alpha.appending(path: normalPath), atomically: true, encoding: .utf8)
         #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
             (try? String(contentsOf: beta.appending(path: normalPath), encoding: .utf8)) == "updated"
@@ -120,12 +119,11 @@ extension FileSyncDaemonTests {
         )
         let staged = try #require(daemon.sessionState.first)
         #expect(daemon.sessionState.count == 1)
-        #expect(staged.status.isResumable)
+        #expect(!staged.rawSession.paused)
         #expect(staged.exclusionPatterns == ["/.*", "!/.git"])
         for path in paths {
             #expect(try FileManager.default.destinationOfSymbolicLink(atPath: path.path()) == target)
         }
-        try await daemon.resumeSessions(ids: [staged.id])
         #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
             await daemon.refreshSessions()
             guard let session = daemon.sessionState.first, case .ok = session.status else { return false }
@@ -165,7 +163,7 @@ extension FileSyncDaemonTests {
             id: original.id, expectedPatterns: [], patterns: ["/.cache"], syncsVCSMetadata: false
         )
         #expect(daemon.sessionState.map(\.id) == [replacement])
-        #expect(daemon.sessionState.first?.status.isResumable == true)
+        #expect(daemon.sessionState.first?.rawSession.paused == false)
         try await daemon.deleteSessions(ids: [replacement])
     }
 

@@ -5,6 +5,7 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
     @EnvironmentObject private var fileSync: FS
     @Environment(\.dismiss) private var dismiss
     let session: FileSyncSession
+    let workspacePolicy: WorkspaceReclaimPolicy
 
     @State private var preview: LocalReclaimPreview?
     @State private var selected = Set<String>()
@@ -15,6 +16,23 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
     @State private var confirmMove = false
     @State private var confirmDelete = false
     @State private var otherSyncsConfirmed = false
+    @State private var preferWorkspace = false
+    @State private var progress: LocalReclaimProgress?
+    @State private var operationID: UUID?
+    @State private var previewTask: Task<Void, Never>?
+    @State private var purgeAttempted = false
+
+    private var canPreferWorkspace: Bool {
+        !workspacePolicy.isEmpty && session.exclusionPatterns.contains { $0.hasPrefix("/") }
+    }
+
+    private var workspaceCategoryNames: String {
+        let groups = (try? ExclusionCatalogue.load())?.groups ?? []
+        let selected = groups.filter { workspacePolicy.groupIDs.contains($0.id) }
+        let allHome = groups.filter { $0.scope == .home && $0.policy != .manual }
+        if !allHome.isEmpty, selected.count == allHome.count { return "All home presets" }
+        return selected.map(\.title).joined(separator: ", ")
+    }
 
     private var eligible: [LocalReclaimPreview.Item] { preview?.items.filter(\.eligible) ?? [] }
     private var selectedBytes: UInt64 {
@@ -25,6 +43,15 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Reclaim Local Space · " + session.agentHost).font(.headline)
             Text(session.alphaPath).font(.caption).foregroundStyle(.secondary)
+            if canPreferWorkspace, receipt == nil {
+                Toggle("Use configured workspace copies", isOn: $preferWorkspace)
+                    .onChange(of: preferWorkspace) { _, _ in startScan() }
+                    .disabled(busy && previewTask == nil)
+                Text("Allow stale local copies in configured categories when workspace files exist. " +
+                    "Git and /.mutagen remain protected.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(workspaceCategoryNames).font(.caption).foregroundStyle(.secondary)
+            }
             if let receipt {
                 trashReview(receipt)
             } else if preview != nil {
@@ -38,31 +65,30 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if busy {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text("Verifying files and sync sessions…").foregroundStyle(.secondary)
-                }
-            }
+            if busy { progressView }
             Divider()
             footer
         }
         .padding(20)
         .frame(width: 720)
-        .interactiveDismissDisabled(busy)
-        .task { await scan() }
+        .interactiveDismissDisabled(busy && previewTask == nil)
+        .onAppear { startScan() }
+        .onDisappear { previewTask?.cancel() }
         .confirmationDialog("Move selected files to Trash?", isPresented: $confirmMove, titleVisibility: .visible) {
             Button("Move to Trash", role: .destructive) { Task { await move() } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Move \(selected.count) selected local paths (\(formatted(selectedBytes))) to the Mac’s Trash. " +
-                "Matching workspace copies will be verified again before moving.")
+                (preferWorkspace
+                    ? "In your configured categories, workspace versions will be kept even when local copies differ."
+                    : "Matching workspace copies will be verified again before moving."))
         }
         .confirmationDialog("Permanently remove these files?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Permanently Remove", role: .destructive) { Task { await purge() } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The selected copies in Trash will be permanently removed after checking the workspace again. " +
+                (preferWorkspace ? "Workspace versions may differ from the local copies. " : "") +
                 "This cannot be undone.")
         }
     }
@@ -73,6 +99,12 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
                 "Move them to Trash before permanently removing them.")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let preview {
+                let verifiedBytes = eligible.reduce(UInt64(0)) { $0 + $1.allocatedBytes }
+                Text("\(formatted(preview.excludedBytes)) excluded locally · " +
+                    "\(formatted(verifiedBytes)) verified for reclaim")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Text("\(eligible.count) verified paths · \(formatted(selectedBytes)) selected").fontWeight(.medium)
                 Spacer()
@@ -117,6 +149,9 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
             .toggleStyle(.checkbox)
             .disabled(busy)
             Spacer()
+            if preview?.usesWorkspaceCopy(for: item.path) == true {
+                Text("Workspace copy").font(.caption).foregroundStyle(.secondary)
+            }
             Text(formatted(item.allocatedBytes)).foregroundStyle(.secondary)
         }
     }
@@ -127,7 +162,11 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
                 Label("Selected local copies permanently removed.", systemImage: "checkmark.circle")
                     .foregroundStyle(.green)
             } else {
-                Text("Moved to Trash · " + formatted(receipt.items.reduce(0) { $0 + $1.allocatedBytes }))
+                let movedBytes = receipt.items.reduce(UInt64(0)) { $0 + $1.allocatedBytes }
+                let title = purgeAttempted ? "Remaining in Trash" : "Moved to Trash"
+                let remaining = !purgeAttempted && movedBytes != selectedBytes
+                    ? " of " + formatted(selectedBytes) + " selected" : ""
+                Text(title + " · " + formatted(movedBytes) + remaining)
                     .fontWeight(.medium)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 5) {
@@ -149,7 +188,10 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
 
     private var footer: some View {
         HStack {
-            Button(closeLabel) { dismiss() }.disabled(busy)
+            Button(closeLabel) {
+                previewTask?.cancel()
+                dismiss()
+            }.disabled(busy && previewTask == nil)
             Spacer()
             if let receipt {
                 if !completed {
@@ -157,35 +199,103 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
                         .disabled(busy || receipt.issue != nil || receipt.items.isEmpty)
                 }
             } else {
-                Button("Refresh Preview") { Task { await scan() } }.disabled(busy)
+                Button("Refresh Preview") { startScan() }.disabled(busy)
                 Button("Move to Trash…") { confirmMove = true }
                     .disabled(busy || selected.isEmpty || !otherSyncsConfirmed || preview?.blocker != nil)
                     .buttonStyle(.borderedProminent)
             }
         }
     }
+}
 
-    private func scan() async {
+extension LocalReclaimView {
+    private var progressView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(progress?.title ?? "Preparing verification…").font(.callout)
+            if let fraction = progress?.fraction {
+                ProgressView(value: fraction).progressViewStyle(.linear)
+            } else {
+                ProgressView().progressViewStyle(.linear)
+            }
+            HStack {
+                if let total = progress?.total {
+                    Text("\(progress?.completed ?? 0) of \(total) paths")
+                } else if let completed = progress?.completed, completed > 0 {
+                    Text("\(completed) entries scanned")
+                }
+                Spacer()
+                if let fraction = progress?.fraction { Text("\(Int(fraction * 100))%") }
+                if let seconds = progress?.remainingSeconds {
+                    Text("About " + remainingTime(seconds) + " remaining")
+                }
+            }.font(.caption).foregroundStyle(.secondary)
+            if let path = progress?.currentPath {
+                Text(path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+
+    private func startScan() {
+        previewTask?.cancel()
+        let id = UUID()
+        operationID = id
         busy = true
-        defer { busy = false }
+        progress = nil
         preview = nil
         selected = []
         otherSyncsConfirmed = false
         error = nil
+        let mode = preferWorkspace
+        previewTask = Task { await scan(id: id, preferWorkspace: mode) }
+    }
+
+    private func withProgress<T>(
+        id: UUID, operation: (@escaping LocalReclaimProgressHandler) async throws -> T
+    ) async throws -> T {
+        let (stream, continuation) = AsyncStream<LocalReclaimProgress>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let observation = Task { @MainActor in
+            for await update in stream where operationID == id {
+                progress = update
+            }
+        }
+        defer {
+            continuation.finish()
+            observation.cancel()
+        }
+        return try await operation { continuation.yield($0) }
+    }
+
+    private func scan(id: UUID, preferWorkspace: Bool) async {
+        defer {
+            if operationID == id {
+                busy = false
+                progress = nil
+                previewTask = nil
+            }
+        }
         do {
-            preview = try await fileSync.previewLocalReclaim(id: session.id)
-        } catch {
-            self.error = error.localizedDescription
+            let result = try await withProgress(id: id) { handler in
+                try await fileSync.previewLocalReclaim(
+                    id: session.id, workspaceAuthority: preferWorkspace ? workspacePolicy : .empty, progress: handler
+                )
+            }
+            if operationID == id, !Task.isCancelled { preview = result }
+        } catch is CancellationError {} catch {
+            if operationID == id { self.error = error.localizedDescription }
         }
     }
 
     private func move() async {
         guard let preview else { return }
+        let id = UUID()
+        operationID = id
         busy = true
-        defer { busy = false }
+        defer { busy = false; progress = nil }
         error = nil
         do {
-            let result = try await fileSync.moveExcludedToTrash(preview: preview, paths: selected)
+            let result = try await withProgress(id: id) { handler in
+                try await fileSync.moveExcludedToTrash(preview: preview, paths: selected, progress: handler)
+            }
             receipt = result
             error = result.issue
         } catch { self.error = error.localizedDescription }
@@ -193,15 +303,25 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
 
     private func purge() async {
         guard let receipt else { return }
+        let id = UUID()
+        operationID = id
         busy = true
-        defer { busy = false }
+        purgeAttempted = true
+        defer { busy = false; progress = nil }
         error = nil
         do {
-            let result = try await fileSync.permanentlyRemoveExcluded(receipt: receipt)
+            let result = try await withProgress(id: id) { handler in
+                try await fileSync.permanentlyRemoveExcluded(receipt: receipt, progress: handler)
+            }
             self.receipt = result
             error = result.issue
             completed = result.items.isEmpty && result.issue == nil
         } catch { self.error = error.localizedDescription }
+    }
+
+    private func remainingTime(_ seconds: Double) -> String {
+        let rounded = Int(max(1, min(seconds.rounded(.up), Double(Int32.max))))
+        return rounded < 60 ? "\(rounded)s" : "\(rounded / 60 + 1)m"
     }
 
     private func formatted(_ bytes: UInt64) -> String {

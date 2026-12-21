@@ -23,9 +23,15 @@ public protocol FileSyncDaemon: ObservableObject {
         promptCallback: (@MainActor (String) -> Void)?
     ) async throws(DaemonError)
     func inspectGitMetadata(alpha: Endpoint, beta: Endpoint) async throws -> GitMetadataPreflight
-    func previewLocalReclaim(id: String) async throws -> LocalReclaimPreview
-    func moveExcludedToTrash(preview: LocalReclaimPreview, paths: Set<String>) async throws -> LocalReclaimReceipt
-    func permanentlyRemoveExcluded(receipt: LocalReclaimReceipt) async throws -> LocalReclaimReceipt
+    func previewLocalReclaim(
+        id: String, workspaceAuthority: WorkspaceReclaimPolicy, progress: @escaping LocalReclaimProgressHandler
+    ) async throws -> LocalReclaimPreview
+    func moveExcludedToTrash(
+        preview: LocalReclaimPreview, paths: Set<String>, progress: @escaping LocalReclaimProgressHandler
+    ) async throws -> LocalReclaimReceipt
+    func permanentlyRemoveExcluded(
+        receipt: LocalReclaimReceipt, progress: @escaping LocalReclaimProgressHandler
+    ) async throws -> LocalReclaimReceipt
     func deleteSessions(ids: [String]) async throws(DaemonError)
     func pauseSessions(ids: [String]) async throws(DaemonError)
     func resumeSessions(ids: [String]) async throws(DaemonError)
@@ -33,15 +39,33 @@ public protocol FileSyncDaemon: ObservableObject {
 }
 
 public extension FileSyncDaemon {
-    func previewLocalReclaim(id _: String) async throws -> LocalReclaimPreview {
+    func previewLocalReclaim(id: String) async throws -> LocalReclaimPreview {
+        try await previewLocalReclaim(id: id, workspaceAuthority: .empty, progress: { _ in })
+    }
+
+    func previewLocalReclaim(
+        id _: String, workspaceAuthority _: WorkspaceReclaimPolicy, progress _: @escaping LocalReclaimProgressHandler
+    ) async throws -> LocalReclaimPreview {
         throw LocalReclaimError.unavailable
     }
 
-    func moveExcludedToTrash(preview _: LocalReclaimPreview, paths _: Set<String>) async throws -> LocalReclaimReceipt {
+    func moveExcludedToTrash(preview: LocalReclaimPreview, paths: Set<String>) async throws -> LocalReclaimReceipt {
+        try await moveExcludedToTrash(preview: preview, paths: paths, progress: { _ in })
+    }
+
+    func moveExcludedToTrash(
+        preview _: LocalReclaimPreview, paths _: Set<String>, progress _: @escaping LocalReclaimProgressHandler
+    ) async throws -> LocalReclaimReceipt {
         throw LocalReclaimError.unavailable
     }
 
-    func permanentlyRemoveExcluded(receipt _: LocalReclaimReceipt) async throws -> LocalReclaimReceipt {
+    func permanentlyRemoveExcluded(receipt: LocalReclaimReceipt) async throws -> LocalReclaimReceipt {
+        try await permanentlyRemoveExcluded(receipt: receipt, progress: { _ in })
+    }
+
+    func permanentlyRemoveExcluded(
+        receipt _: LocalReclaimReceipt, progress _: @escaping LocalReclaimProgressHandler
+    ) async throws -> LocalReclaimReceipt {
         throw LocalReclaimError.unavailable
     }
 

@@ -17,6 +17,7 @@ struct ReclaimLocalEntry: Equatable, Sendable {
     let modified: Int
     let modifiedNanoseconds: Int
     let allocated: UInt64
+    let logicalBytes: UInt64
 
     init(content: ReclaimContent, info: stat) {
         self.content = content
@@ -26,6 +27,7 @@ struct ReclaimLocalEntry: Equatable, Sendable {
         modified = info.st_mtimespec.tv_sec
         modifiedNanoseconds = info.st_mtimespec.tv_nsec
         allocated = UInt64(max(0, info.st_blocks)) * 512
+        logicalBytes = content.kind == "file" ? UInt64(max(0, info.st_size)) : 0
     }
 }
 
@@ -61,19 +63,21 @@ enum LocalReclaimInventory {
         guard try canonicalRoot(parent.path).path == parent.path else { throw LocalReclaimError.unsafePath }
     }
 
-    static func local(root: URL, relative: String) throws -> ReclaimManifest {
+    static func local(
+        root: URL, relative: String, onWork: (Int, UInt64) -> Void = { _, _ in }
+    ) throws -> ReclaimManifest {
         let url = try candidate(root: root, relative: relative)
         var rootInfo = stat()
         guard lstat(root.path, &rootInfo) == 0, rootInfo.st_mode & S_IFMT == S_IFDIR else {
             throw LocalReclaimError.unsafePath
         }
         var manifest: ReclaimManifest = [:]
-        try walk(url, relative: "", device: rootInfo.st_dev, manifest: &manifest)
+        try walk(url, relative: "", device: rootInfo.st_dev, manifest: &manifest, onWork: onWork)
         return manifest
     }
 
     private static func walk(
-        _ url: URL, relative: String, device: dev_t, manifest: inout ReclaimManifest
+        _ url: URL, relative: String, device: dev_t, manifest: inout ReclaimManifest, onWork: (Int, UInt64) -> Void
     ) throws {
         try Task.checkCancellation()
         try verifyParent(url)
@@ -88,11 +92,11 @@ enum LocalReclaimInventory {
             guard try canonicalRoot(url.path).path == url.path else { throw LocalReclaimError.unsafePath }
             for child in try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) {
                 let path = relative.isEmpty ? child.lastPathComponent : relative + "/" + child.lastPathComponent
-                try walk(child, relative: path, device: device, manifest: &manifest)
+                try walk(child, relative: path, device: device, manifest: &manifest, onWork: onWork)
             }
             content = .init(kind: "directory", digest: "")
         case S_IFREG:
-            content = try regularFile(url, info: before)
+            content = try regularFile(url, info: before, onWork: onWork)
         case S_IFLNK:
             let target = try FileManager.default.destinationOfSymbolicLink(atPath: url.path)
             content = .init(kind: "link", digest: digest(Data(target.utf8)))
@@ -105,9 +109,12 @@ enum LocalReclaimInventory {
             throw LocalReclaimError.changed
         }
         manifest[relative] = .init(content: content, info: after)
+        onWork(1, 0)
     }
 
-    private static func regularFile(_ url: URL, info: stat) throws -> ReclaimContent {
+    private static func regularFile(
+        _ url: URL, info: stat, onWork: (Int, UInt64) -> Void
+    ) throws -> ReclaimContent {
         guard info.st_nlink == 1 else { throw LocalReclaimError.protectedPath }
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { throw LocalReclaimError.unsafePath }
@@ -124,6 +131,7 @@ enum LocalReclaimInventory {
         while let data = try file.read(upToCount: 1_048_576), !data.isEmpty {
             try Task.checkCancellation()
             hash.update(data: data)
+            onWork(0, UInt64(data.count))
         }
         var after = stat()
         guard fstat(fd, &after) == 0, unchanged(opened, after) else { throw LocalReclaimError.changed }
@@ -141,26 +149,42 @@ enum LocalReclaimInventory {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    static func remote(endpoint: Endpoint, paths: [String]) async throws -> [String: [String: ReclaimContent]] {
+    static func remote(
+        endpoint: Endpoint, paths: [String], workspaceAuthoritativePaths: Set<String> = [],
+        progress: @escaping @Sendable (String, Int, UInt64, Bool) -> Void = { _, _, _, _ in }
+    ) async throws -> [String: [String: ReclaimContent]] {
         switch endpoint.protocolKind {
         case .local:
             let root = try canonicalRoot(endpoint.path)
-            return await Task.detached(priority: .utility) {
+            let task = Task.detached(priority: .utility) {
                 var result: [String: [String: ReclaimContent]] = [:]
                 for path in paths {
-                    if let manifest = try? local(root: root, relative: path) {
+                    try Task.checkCancellation()
+                    if let manifest = try? local(root: root, relative: path, onWork: { entries, bytes in
+                        progress(path, entries, bytes, false)
+                    }) {
                         result[path] = manifest.mapValues(\.content)
                     }
+                    progress(path, 0, 0, true)
                 }
                 return result
-            }.value
+            }
+            return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
         case let .ssh(host):
-            return try await sshInventory(host: host, root: endpoint.path, paths: paths)
+            return try await sshInventory(
+                host: host, root: endpoint.path, paths: paths, workspaceAuthoritativePaths: workspaceAuthoritativePaths,
+                progress: progress
+            )
         }
     }
 
-    static func matches(_ local: ReclaimManifest, remote: [String: ReclaimContent]?) -> Bool {
+    static func matches(
+        _ local: ReclaimManifest, remote: [String: ReclaimContent]?, workspaceAuthoritative: Bool = false
+    ) -> Bool {
         guard let remote, !local.isEmpty else { return false }
-        return local.allSatisfy { remote[$0.key] == $0.value.content }
+        return local.allSatisfy { entry in
+            guard let copy = remote[entry.key] else { return false }
+            return workspaceAuthoritative ? copy.kind == entry.value.content.kind : copy == entry.value.content
+        }
     }
 }

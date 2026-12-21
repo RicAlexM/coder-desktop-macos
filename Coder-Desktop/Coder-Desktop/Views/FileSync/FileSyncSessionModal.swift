@@ -33,7 +33,17 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     }
 
     private var exclusionPolicy: ExclusionPolicy {
-        appState.exclusionPreferences.policy(workspaceID: selectedAgent?.wsID)
+        let policy = appState.exclusionPreferences.policy(workspaceID: selectedAgent?.wsID)
+        guard let agent = selectedAgent else { return policy }
+        return policy.withWorkspaceReclaim(appState.exclusionPreferences.reclaimPolicy(
+            workspaceID: agent.wsID, folder: folderKey(for: agent)
+        ))
+    }
+
+    private func folderKey(for agent: Agent) -> ExclusionFolderKey {
+        let existingHost = existingSession?.agentHost ?? agent.primaryHost
+        let host = endpointsAreUnchanged(for: agent) ? existingHost : agent.primaryHost
+        return ExclusionFolderKey(local: localPath, host: host, remote: remotePath)
     }
 
     private var currentExclusions: [String] { existingSession?.exclusionPatterns ?? [] }
@@ -144,14 +154,13 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
         .onChange(of: remotePath) { _, _ in resetExclusionReview() }
         .onChange(of: remoteHostname) { _, _ in resetExclusionReview() }
         .disabled(loading)
-        .alert("Migrate exclusion rules?", isPresented: $migrationConfirmation) {
+        .alert("Apply exclusion rules?", isPresented: $migrationConfirmation) {
             Button("Cancel", role: .cancel) {}
-            Button("Stage paused migration") { migrationApproved = true; Task { await submit() } }
+            Button("Apply & Resume") { migrationApproved = true; Task { await submit() } }
         } message: {
             Text("""
-            The current configuration will be backed up and replaced with a paused session. \
-            Confirm that no other daemon controls the same paths. Resume the replacement only after review; \
-            a new synchronization baseline can transfer unrelated non-excluded files.
+            Sync will briefly pause while the reviewed rules are applied, then resume automatically. \
+            Existing excluded files stay on both sides. The new sync can transfer files that are not excluded.
             """)
         }
         .alert("Error", isPresented: Binding(
@@ -322,6 +331,11 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
         } catch {
             createError = error
             return
+        }
+        if let reviewedExclusionPolicy, reviewedExclusionPolicy.workspaceReclaim != exclusionPolicy.workspaceReclaim {
+            appState.exclusionPreferences.setReclaimPolicy(
+                reviewedExclusionPolicy.workspaceReclaim, folder: folderKey(for: agent)
+            )
         }
         dismiss()
     }

@@ -6,6 +6,7 @@ public struct ExclusionPreview: Sendable {
         public let path: String
         public let rule: ExclusionRule
         public fileprivate(set) var allocatedBytes: UInt64 = 0
+        fileprivate(set) var logicalBytes: UInt64 = 0
         public fileprivate(set) var entryCount = 0
         public fileprivate(set) var overlaps = 0
         public var id: String { path }
@@ -21,14 +22,16 @@ public struct ExclusionPreview: Sendable {
     public var overlappingMatches: Int { matches.reduce(0) { $0 + $1.overlaps } }
 
     /// Preview the local footprint without opening, modifying, or following files or symlinks.
-    public static func scan(localPath: String, rules: [ExclusionRule]) async throws -> Self {
+    public static func scan(
+        localPath: String, rules: [ExclusionRule], entryProgress: (@Sendable (Int) -> Void)? = nil
+    ) async throws -> Self {
         try ExclusionRoot.validate(localPath)
         let expanded = (localPath as NSString).expandingTildeInPath
         let root = URL(fileURLWithPath: expanded).standardizedFileURL
         guard root.resolvingSymlinksInPath().path(percentEncoded: false) != "/" else { throw ExclusionError.unsafeRoot }
         let matcher = try ExclusionMatcher(rules: rules)
         let work = Task.detached(priority: .utility) {
-            try Scanner(root: root, rules: rules, matcher: matcher).run()
+            try Scanner(root: root, rules: rules, matcher: matcher, entryProgress: entryProgress).run()
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
@@ -53,11 +56,16 @@ public struct ExclusionPreview: Sendable {
         private var mounts: [String] = []
         private var counted = Set<Inode>()
         private var rootDevice: dev_t = 0
+        private var visited = 0
+        private let entryProgress: (@Sendable (Int) -> Void)?
 
-        init(root: URL, rules: [ExclusionRule], matcher: ExclusionMatcher) {
+        init(
+            root: URL, rules: [ExclusionRule], matcher: ExclusionMatcher, entryProgress: (@Sendable (Int) -> Void)?
+        ) {
             self.root = root
             self.rules = rules
             self.matcher = matcher
+            self.entryProgress = entryProgress
         }
 
         func run() throws -> ExclusionPreview {
@@ -73,7 +81,10 @@ public struct ExclusionPreview: Sendable {
             while let entry = pending.popLast() {
                 try Task.checkCancellation()
                 pending.append(contentsOf: visit(entry))
+                visited += 1
+                if visited.isMultiple(of: 256) { entryProgress?(visited) }
             }
+            entryProgress?(visited)
             return .init(
                 root: rootPath, matches: matches.sorted { $0.path < $1.path },
                 inaccessiblePaths: inaccessible.sorted(), skippedMounts: mounts.sorted(), rootMissing: false
@@ -102,6 +113,9 @@ public struct ExclusionPreview: Sendable {
             }
             if let index {
                 matches[index].entryCount += 1
+                if info.st_mode & S_IFMT == S_IFREG {
+                    matches[index].logicalBytes += UInt64(max(0, info.st_size))
+                }
                 if counted.insert(.init(device: info.st_dev, inode: info.st_ino)).inserted {
                     matches[index].allocatedBytes += UInt64(max(0, info.st_blocks)) * 512
                 }

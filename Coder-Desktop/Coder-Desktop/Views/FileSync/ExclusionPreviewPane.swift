@@ -11,7 +11,7 @@ struct ExclusionPreviewPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Local storage preview").font(.headline)
+                Text("Excluded local storage estimate").font(.headline)
                 Spacer()
                 Text("\(currentPatterns.count) current · \(proposedRuleCount) proposed")
                     .font(.caption).foregroundStyle(.secondary)
@@ -28,6 +28,8 @@ struct ExclusionPreviewPane: View {
                     fromByteCount: Int64(clamping: preview.allocatedBytes), countStyle: .file
                 ))
                 .font(.title.bold())
+                Text("Files covered by these rules. Reclaim verifies which local copies can be removed.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Text("\(preview.matches.count) matched paths · \(preview.overlappingMatches) overlapping rules")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("\(preview.inaccessiblePaths.count) inaccessible · " +

@@ -2,7 +2,9 @@ internal import MutagenProto
 import Foundation
 
 public extension MutagenDaemon {
-    func previewLocalReclaim(id: String) async throws -> LocalReclaimPreview {
+    func previewLocalReclaim(
+        id: String, workspaceAuthority: WorkspaceReclaimPolicy, progress: @escaping LocalReclaimProgressHandler
+    ) async throws -> LocalReclaimPreview {
         let session = try await reclaimSession(id: id, checkOverlaps: false)
         let raw = session.rawSession
         let remote = Endpoint(
@@ -10,7 +12,8 @@ public extension MutagenDaemon {
         )
         let preview = try await LocalReclaimEngine.preview(
             sessionID: id, configuration: raw.serializedData(), localPath: raw.alpha.path,
-            remote: remote, patterns: session.exclusionPatterns
+            remote: remote, patterns: session.exclusionPatterns,
+            workspaceAuthority: workspaceAuthority, progress: progress
         )
         try await verifyReclaimSession(preview, checkOverlaps: false)
         do {
@@ -21,7 +24,10 @@ public extension MutagenDaemon {
         }
     }
 
-    func moveExcludedToTrash(preview: LocalReclaimPreview, paths: Set<String>) async throws -> LocalReclaimReceipt {
+    // swiftlint:disable:next function_body_length
+    func moveExcludedToTrash(
+        preview: LocalReclaimPreview, paths: Set<String>, progress: @escaping LocalReclaimProgressHandler
+    ) async throws -> LocalReclaimReceipt {
         guard !reclaimingLocalSpace, !stagingExclusionMigration, !paths.isEmpty, preview.blocker == nil else {
             throw LocalReclaimError.unavailable
         }
@@ -36,13 +42,28 @@ public extension MutagenDaemon {
         var moved: [LocalReclaimReceipt.Item] = []
         var trashManifests: [String: ReclaimManifest] = [:]
         var issue: String?
+        let tracker = ReclaimProgressTracker(
+            title: "Moving verified files to Trash",
+            estimates: Dictionary(uniqueKeysWithValues: preview.manifests.filter { paths.contains($0.key) }.map {
+                ($0.key, ReclaimProgressTracker.estimate(
+                    manifest: $0.value, localChecks: 3, remoteChecks: 2,
+                    preferWorkspace: preview.workspaceAuthoritativePaths.contains($0.key)
+                ))
+            }), report: progress
+        )
         for path in paths.sorted() {
+            tracker.advance(path: path)
+            let onWork: @Sendable (Int, UInt64) -> Void = { entries, bytes in
+                tracker.advance(path: path, entries: entries, bytes: bytes)
+            }
             do {
-                try await LocalReclaimEngine.verify(preview, path: path, root: preview.root, relative: path)
+                try await LocalReclaimEngine.verify(
+                    preview, path: path, root: preview.root, relative: path, onWork: onWork
+                )
                 try await verifyReclaimSession(preview)
                 try ensureTrashOutsideSyncs(trashRoot)
                 let trashed = try await LocalReclaimEngine.modifyVerified(
-                    preview, path: path, root: preview.root, relative: path
+                    preview, path: path, root: preview.root, relative: path, onWork: onWork
                 ) { source in
                     var destination: NSURL?
                     try FileManager.default.trashItem(at: source, resultingItemURL: &destination)
@@ -61,8 +82,9 @@ public extension MutagenDaemon {
                 guard try LocalReclaimInventory.canonicalRoot(destination.deletingLastPathComponent().path).path ==
                     trashRoot.path else { throw LocalReclaimError.unsafePath }
                 trashManifests[path] = try await LocalReclaimEngine.captureMoved(
-                    preview, path: path, root: trashRoot, relative: item.trashURL.lastPathComponent
+                    preview, path: path, root: trashRoot, relative: item.trashURL.lastPathComponent, onWork: onWork
                 )
+                tracker.advance(path: path, done: true)
             } catch {
                 issue = error.localizedDescription
                 break
@@ -73,7 +95,9 @@ public extension MutagenDaemon {
     }
 
     /// Purge just the receipts the user has reviewed. Never empty the system Trash.
-    func permanentlyRemoveExcluded(receipt: LocalReclaimReceipt) async throws -> LocalReclaimReceipt {
+    func permanentlyRemoveExcluded(
+        receipt: LocalReclaimReceipt, progress: @escaping LocalReclaimProgressHandler
+    ) async throws -> LocalReclaimReceipt {
         guard !reclaimingLocalSpace, !stagingExclusionMigration, receipt.issue == nil, !receipt.items.isEmpty else {
             throw LocalReclaimError.unavailable
         }
@@ -81,23 +105,37 @@ public extension MutagenDaemon {
         defer { reclaimingLocalSpace = false }
         var remaining = receipt.items
         var issue: String?
+        let tracker = ReclaimProgressTracker(
+            title: "Verifying and permanently removing local copies",
+            estimates: Dictionary(uniqueKeysWithValues: receipt.trashManifests.map {
+                ($0.key, ReclaimProgressTracker.estimate(
+                    manifest: $0.value, localChecks: 2, remoteChecks: 1,
+                    preferWorkspace: receipt.preview.workspaceAuthoritativePaths.contains($0.key)
+                ))
+            }), report: progress
+        )
         for item in receipt.items {
+            tracker.advance(path: item.path)
+            let onWork: @Sendable (Int, UInt64) -> Void = { entries, bytes in
+                tracker.advance(path: item.path, entries: entries, bytes: bytes)
+            }
             do {
                 guard let manifest = receipt.trashManifests[item.path] else { throw LocalReclaimError.changed }
                 try await LocalReclaimEngine.verify(
                     receipt.preview, path: item.path, root: receipt.trashRoot,
-                    relative: item.trashURL.lastPathComponent, expectedLocal: manifest
+                    relative: item.trashURL.lastPathComponent, expectedLocal: manifest, onWork: onWork
                 )
                 try await verifyReclaimSession(receipt.preview)
                 try ensureTrashOutsideSyncs(receipt.trashRoot)
                 _ = try await LocalReclaimEngine.modifyVerified(
                     receipt.preview, path: item.path, root: receipt.trashRoot,
-                    relative: item.trashURL.lastPathComponent, expectedLocal: manifest
+                    relative: item.trashURL.lastPathComponent, expectedLocal: manifest, onWork: onWork
                 ) { url in
                     try FileManager.default.removeItem(at: url)
                     return nil
                 }
                 remaining.removeAll { $0.id == item.id }
+                tracker.advance(path: item.path, done: true)
             } catch {
                 issue = error.localizedDescription
                 break

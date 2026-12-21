@@ -1,6 +1,8 @@
 import SwiftUI
 import VPNLib
 
+// swiftlint:disable file_length
+
 struct ExclusionPolicyEditor: View {
     @Environment(\.dismiss) private var dismiss
     let policy: ExclusionPolicy
@@ -55,6 +57,7 @@ struct ExclusionPolicyEditor: View {
 
     @State private var groups: Set<String>
     @State private var disabledPatterns: Set<String>
+    @State private var workspaceReclaimGroups: Set<String>
     @State private var custom: String
 
     init(policy: ExclusionPolicy, destination: Destination) {
@@ -70,6 +73,7 @@ struct ExclusionPolicyEditor: View {
         let savedGroups = Set(policy.selectedGroupIDs)
         _groups = State(initialValue: savedGroups.intersection(catalogue?.selectableGroupIDs ?? savedGroups))
         _disabledPatterns = State(initialValue: policy.disabledPresetPatterns)
+        _workspaceReclaimGroups = State(initialValue: Set(policy.workspaceReclaim.groupIDs))
         _custom = State(initialValue: policy.customPatterns.joined(separator: "\n"))
     }
 
@@ -193,6 +197,7 @@ struct ExclusionPolicyEditor: View {
 }
 
 extension ExclusionPolicyEditor {
+    // swiftlint:disable:next function_body_length
     private func presetPicker(_ catalogue: ExclusionCatalogue) -> some View {
         let coverage = ExclusionPresetCoverage(
             catalogue: catalogue, selectedGroupIDs: groups,
@@ -201,6 +206,11 @@ extension ExclusionPolicyEditor {
         let eligible = Set(catalogue.groups.filter {
             $0.policy != .manual && ($0.scope == .tree || homeAllowed)
         }.map(\.id))
+        let authorityCoverage = ExclusionPresetCoverage(
+            catalogue: catalogue, selectedGroupIDs: workspaceReclaimGroups,
+            disabledPresetPatterns: disabledPatterns, customPatterns: []
+        )
+        let homeCategoryIDs = Set(catalogue.groups.filter { $0.scope == .home && $0.policy != .manual }.map(\.id))
         let broad = catalogue.groups.filter { $0.id == ExclusionCatalogue.homeHiddenGroupID }
         let other = catalogue.groups.filter { $0.id != ExclusionCatalogue.homeHiddenGroupID }
         return VStack(alignment: .leading, spacing: 6) {
@@ -220,17 +230,32 @@ extension ExclusionPolicyEditor {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
+            Toggle("Keep workspace copies for all home presets", isOn: Binding(
+                get: { workspaceReclaimGroups.isSuperset(of: homeCategoryIDs) },
+                set: { enabled in
+                    if enabled {
+                        workspaceReclaimGroups.formUnion(homeCategoryIDs)
+                    } else {
+                        workspaceReclaimGroups.subtract(homeCategoryIDs)
+                    }
+                }
+            )).disabled(!homeAllowed).padding(.horizontal, 8)
+            Text("Workspace copies are confirmed again when reclaiming local space.")
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(broad + other) { group in
-                        groupRow(group, coverage: coverage)
+                        groupRow(group, coverage: coverage, authorityCoverage: authorityCoverage)
                     }
                 }.padding(8)
             }
         }
     }
 
-    private func groupRow(_ group: ExclusionCatalogue.Group, coverage: ExclusionPresetCoverage) -> some View {
+    // swiftlint:disable:next function_body_length
+    private func groupRow(
+        _ group: ExclusionCatalogue.Group, coverage: ExclusionPresetCoverage, authorityCoverage: ExclusionPresetCoverage
+    ) -> some View {
         let available = group.scope == .tree || homeAllowed
         let covered = available ? coverage.coveredPatterns(in: group) : []
         let fullyCovered = !group.patterns.isEmpty && covered.count == group.patterns.count
@@ -256,7 +281,9 @@ extension ExclusionPolicyEditor {
                     Text("Home-only preset").font(.caption).foregroundStyle(.secondary)
                 } else if fullyCovered {
                     Label(
-                        homeHiddenCoversAll ? "Included by Home Hidden State" : "Included by selected presets",
+                        homeHiddenCoversAll ? "Included by Home Hidden State" :
+                            group.id == "agent_history" && groups.contains("ai_tool_state")
+                            ? "Included by AI Tool State" : "Included by selected presets",
                         systemImage: "checkmark.circle"
                     ).font(.caption).foregroundStyle(.secondary)
                 } else {
@@ -271,6 +298,26 @@ extension ExclusionPolicyEditor {
                 }
             }
             Text(group.note).font(.caption).foregroundStyle(.secondary)
+            if group.scope == .home, group.policy != .manual,
+               groups.contains(group.id) || !covered.isEmpty || workspaceReclaimGroups.contains(group.id)
+            {
+                let authorityCovered = !group.patterns.isEmpty &&
+                    authorityCoverage.coveredPatterns(in: group).count == group.patterns.count
+                Toggle("Keep workspace copy when reclaiming", isOn: Binding(
+                    get: { authorityCovered || workspaceReclaimGroups.contains(group.id) },
+                    set: { enabled in
+                        if enabled {
+                            workspaceReclaimGroups.insert(group.id)
+                        } else {
+                            workspaceReclaimGroups.remove(group.id)
+                        }
+                    }
+                )).font(.caption).disabled(!available || authorityCovered)
+                if authorityCovered {
+                    Text("Covered by a broader workspace-copy preference.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             DisclosureGroup("Patterns") {
                 ForEach(group.patterns, id: \.self) { pattern in
                     patternRow(pattern, group: group, covered: covered).disabled(!available)
@@ -361,7 +408,7 @@ extension ExclusionPolicyEditor {
         return Result {
             try ExclusionPolicy.resolve(
                 catalogue: catalogue, selectedGroupIDs: groups, disabledPresetPatterns: disabledPatterns,
-                customPatterns: customPatterns
+                customPatterns: customPatterns, workspaceReclaimGroupIDs: workspaceReclaimGroups
             )
         }
     }

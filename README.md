@@ -39,17 +39,23 @@ management for code-sharing workspaces.
 - Use **Exclusions → Review** in the folder editor to preview matching local
   paths and their estimated disk footprint before applying a policy.
   Existing synchronization sessions retain their rules until you explicitly
-  review and migrate them. A migrated exclusion session starts paused for
-  inspection before you resume synchronization.
+  review and apply them. A running session briefly pauses while its verified
+  replacement is prepared, then resumes automatically.
 
 ### Reclaim local space safely
 
 - Select a configured folder in File Sync and choose **Reclaim Local Space**.
-- The preview offers excluded local paths only when a complete matching remote
-  copy has been verified. Confirm the selected paths to move them to Finder's
-  Trash. A separate confirmation and fresh verification are required before
-  permanently removing those local copies.
-- Exclusion migration leaves existing files on both endpoints intact. Reclaim
+- The preview shows excluded disk usage and the verified reclaimable portion,
+  with progress throughout local and workspace verification. Matching subtrees
+  are offered even if other files in the same directory differ.
+- Choose workspace-copy preferences per home category in the global,
+  per-workspace or folder exclusion policy. The master option enables all home
+  categories. Confirm the preferences again when reclaiming. Corresponding
+  workspace copies must exist; Git, Mutagen and local-only paths remain protected.
+- Confirm selected paths to move them to Finder's Trash. A separate confirmation
+  and fresh verification are required before permanently removing local copies.
+- Exclusion migration leaves existing files on both endpoints intact and resumes
+  previously running sessions automatically. Reclaim
   operates on local copies only and requires that no other sync tool manages the
   affected paths.
 

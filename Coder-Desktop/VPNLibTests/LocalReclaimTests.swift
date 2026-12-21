@@ -79,6 +79,81 @@ struct LocalReclaimTests {
     }
 
     @Test
+    // swiftlint:disable:next function_body_length
+    func reclaimMatchingSubtreesAndOptInToWorkspaceHomeCopies() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let local = root.appending(path: "local")
+        let remote = root.appending(path: "remote")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for directory in [local, remote] {
+            for path in [".local", ".codex", ".mutagen", "project/.history"] {
+                try FileManager.default.createDirectory(
+                    at: directory.appending(path: path), withIntermediateDirectories: true
+                )
+            }
+            try Data("matching".utf8).write(to: directory.appending(path: ".local/matching"))
+            try Data("protected".utf8).write(to: directory.appending(path: ".mutagen/state"))
+        }
+        for path in [".local/changed", ".local/not-ai", ".codex/state", "project/.history/state"] {
+            try Data("old".utf8).write(to: local.appending(path: path))
+            try Data("new".utf8).write(to: remote.appending(path: path))
+        }
+        try Data("local only".utf8).write(to: local.appending(path: ".local/missing"))
+        let patterns = ["/.*", "!/.git", ".history"]
+        let endpoint = Endpoint(path: remote.path, protocolKind: .local)
+        let strict = try await LocalReclaimEngine.preview(
+            sessionID: "disposable", configuration: Data(), localPath: local.path,
+            remote: endpoint, patterns: patterns
+        )
+        #expect(strict.items.map(\.path) == [".local/matching"])
+        let selectedCategory = try await LocalReclaimEngine.preview(
+            sessionID: "disposable", configuration: Data(), localPath: local.path,
+            remote: endpoint, patterns: patterns,
+            workspaceAuthority: .init(groupIDs: ["ai_tool_state"], patterns: ["/.codex", "/.local/changed"])
+        )
+        #expect(selectedCategory.items.map(\.path) == [".codex", ".local/changed", ".local/matching"])
+        #expect(selectedCategory.workspaceAuthoritativePaths == [".codex", ".local/changed"])
+
+        let (stream, continuation) = AsyncStream<LocalReclaimProgress>.makeStream()
+        defer { continuation.finish() }
+        let collect = Task {
+            var updates: [LocalReclaimProgress] = []
+            for await update in stream {
+                updates.append(update)
+            }
+            return updates
+        }
+        let preferred = try await LocalReclaimEngine.preview(
+            sessionID: "disposable", configuration: Data(), localPath: local.path,
+            remote: endpoint, patterns: patterns,
+            workspaceAuthority: .init(groupIDs: ["home_hidden_state"], patterns: ["/.*", "!/.git"]),
+            progress: { continuation.yield($0) }
+        )
+        continuation.finish()
+        let updates = await collect.value
+        #expect(updates.contains { $0.title.hasPrefix("1 of 3") })
+        #expect(updates.contains { $0.title.hasPrefix("2 of 3") && $0.fraction == 1 })
+        #expect(updates.contains { $0.title.hasPrefix("3 of 3") && $0.fraction == 1 })
+        #expect(preferred.items.map(\.path) == [".codex", ".local/changed", ".local/matching", ".local/not-ai"])
+        let expected = Set([".codex", ".local/changed", ".local/matching", ".local/not-ai"])
+        #expect(preferred.workspaceAuthoritativePaths == expected)
+
+        try Data("newer".utf8).write(to: remote.appending(path: ".codex/state"))
+        try await LocalReclaimEngine.verify(preferred, path: ".codex", root: preferred.root, relative: ".codex")
+        try FileManager.default.removeItem(at: remote.appending(path: ".codex/state"))
+        await #expect(throws: LocalReclaimError.self) {
+            try await LocalReclaimEngine.verify(preferred, path: ".codex", root: preferred.root, relative: ".codex")
+        }
+        try Data("local edit".utf8).write(to: local.appending(path: ".local/changed"))
+        await #expect(throws: LocalReclaimError.self) {
+            try await LocalReclaimEngine.verify(
+                preferred, path: ".local/changed", root: preferred.root, relative: ".local/changed"
+            )
+        }
+        #expect(try Data(contentsOf: local.appending(path: ".local/missing")) == Data("local only".utf8))
+    }
+
+    @Test
     func staleLocalAndRemoteDataAreRejected() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let local = root.appending(path: "local")

@@ -4,6 +4,7 @@ import VPNLib
 struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
     @EnvironmentObject var vpn: VPN
     @EnvironmentObject var fileSync: FS
+    @EnvironmentObject private var appState: AppState
 
     @State private var selection: FileSyncSession.ID?
     @State private var addingNewSession: Bool = false
@@ -29,7 +30,7 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
                 .width(min: 90, ideal: 100)
             TableColumn("Status") { $0.status.column.help($0.statusAndErrors) }
                 .width(min: 80, ideal: 100)
-            TableColumn("Size") { Text($0.localSize.humanSizeBytes).help($0.sizeDescription) }
+            TableColumn("Synced Size") { Text($0.localSize.humanSizeBytes).help($0.sizeDescription) }
                 .width(min: 60, ideal: 80)
         }
         .contextMenu(forSelectionType: FileSyncSession.ID.self, menu: { selections in
@@ -63,7 +64,14 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
         }.sheet(isPresented: $showingExclusionSettings) {
             ExclusionSettingsView<VPN>()
         }.sheet(item: $reclaimingSession) { session in
-            LocalReclaimView<FS>(session: session)
+            let workspaceID = vpn.menuState.agents.values.first {
+                $0.hosts.contains { $0.caseInsensitiveCompare(session.agentHost) == .orderedSame }
+            }?.wsID
+            let folder = ExclusionFolderKey(local: session.alphaPath, host: session.agentHost, remote: session.betaPath)
+            LocalReclaimView<FS>(
+                session: session,
+                workspacePolicy: appState.exclusionPreferences.reclaimPolicy(workspaceID: workspaceID, folder: folder)
+            )
         }.sheet(item: $editingSession) { session in
             FileSyncSessionModal<VPN, FS>(existingSession: session)
                 .frame(width: 700)

@@ -7,8 +7,8 @@ struct ExclusionPolicyTests {
     func catalogueAndFrozenPolicies() throws {
         let catalogue = try ExclusionCatalogue.load()
         #expect(catalogue.groups.count == 24)
-        #expect(catalogue.groups.reduce(0) { $0 + $1.patterns.count } == 261)
-        #expect(catalogue.version == 4)
+        #expect(catalogue.groups.reduce(0) { $0 + $1.patterns.count } == 262)
+        #expect(catalogue.version == 5)
         #expect(!catalogue.autoApply && !catalogue.autoCleanup)
         #expect(ExclusionPreferences().global.effectiveRules.isEmpty)
         for group in catalogue.groups where group.policy != .manual {
@@ -53,7 +53,7 @@ struct ExclusionPolicyTests {
         let policy = try ExclusionPolicy.resolve(
             catalogue: catalogue, selectedGroupIDs: ["ai_tool_state"], disabledPresetPatterns: [], customPatterns: []
         )
-        #expect(policy.effectiveRules.count == 11)
+        #expect(policy.effectiveRules.count == 12)
         #expect(policy.rules(homeRootConfirmed: false).isEmpty)
         let matcher = try ExclusionMatcher(rules: policy.rules(homeRootConfirmed: true))
         #expect(matcher.match(relativePath: ".codex").excludedRule != nil)
@@ -152,7 +152,8 @@ struct ExclusionPolicyTests {
             catalogue: catalogue, selectedGroupIDs: groups, disabledPresetPatterns: [], customPatterns: []
         )
         #expect(!policy.effectiveRules.contains { $0.pattern == "/.codex/sessions" })
-        #expect(policy.effectiveRules.contains { $0.pattern == "/.local/share/opencode/log" })
+        #expect(!policy.effectiveRules.contains { $0.pattern == "/.local/share/opencode/log" })
+        #expect(policy.effectiveRules.contains { $0.pattern == "/.local/share/opencode" })
         let overridden = try ExclusionPolicy.resolve(
             catalogue: catalogue, selectedGroupIDs: groups, disabledPresetPatterns: ["/.codex"], customPatterns: []
         )
@@ -232,6 +233,47 @@ struct ExclusionPolicyTests {
 }
 
 extension ExclusionPolicyTests {
+    @Test
+    func workspaceReclaimPreferencesAreScopedAndFrozen() throws {
+        let catalogue = try ExclusionCatalogue.load()
+        let policy = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: ["home_hidden_state"], disabledPresetPatterns: [],
+            customPatterns: [], workspaceReclaimGroupIDs: ["ai_tool_state"]
+        )
+        #expect(policy.workspaceReclaim.allows(".codex/session"))
+        #expect(policy.workspaceReclaim.allows(".local/share/opencode/opencode.db"))
+        #expect(!policy.workspaceReclaim.allows(".local/share/other"))
+        #expect(!policy.workspaceReclaim.allows(".ssh/id_ed25519"))
+        #expect(!policy.workspaceReclaim.allows(".mutagen/daemon"))
+        let allHome = Set(catalogue.groups.filter { $0.scope == .home && $0.policy != .manual }.map(\.id))
+        let global = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: ["home_hidden_state"], disabledPresetPatterns: [],
+            customPatterns: [], workspaceReclaimGroupIDs: allHome
+        )
+        #expect(global.workspaceReclaim.allows(".local/share/other"))
+        #expect(global.workspaceReclaim.allows("go/pkg/mod/module"))
+        #expect(!global.workspaceReclaim.allows(".git/objects"))
+        #expect(!global.workspaceReclaim.allows(".mutagen/daemon"))
+
+        var preferences = ExclusionPreferences()
+        preferences.global = global
+        let workspace = UUID()
+        preferences.workspaceOverrides[workspace.uuidString] = policy
+        let folder = ExclusionFolderKey(local: "/tmp/work/", host: "workspace.coder", remote: "/home/coder/")
+        #expect(preferences.reclaimPolicy(workspaceID: workspace, folder: folder) == policy.workspaceReclaim)
+        preferences.setReclaimPolicy(.empty, folder: folder)
+        let restored = try JSONDecoder().decode(ExclusionPreferences.self, from: JSONEncoder().encode(preferences))
+        #expect(restored.reclaimPolicy(workspaceID: workspace, folder: folder).isEmpty)
+        #expect(restored.reclaimPolicy(workspaceID: nil, folder: folder).isEmpty)
+        #expect(restored.global.workspaceReclaim == global.workspaceReclaim)
+
+        var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(policy)) as? [String: Any])
+        old.removeValue(forKey: "workspaceReclaimPolicy")
+        let legacy = try JSONDecoder().decode(ExclusionPolicy.self, from: JSONSerialization.data(withJSONObject: old))
+        #expect(legacy.workspaceReclaim.isEmpty)
+        #expect(legacy.effectiveRules == policy.effectiveRules)
+    }
+
     @Test
     func treePresetsRemainSelectableAndCoverNarrowerHomeRules() throws {
         let catalogue = try ExclusionCatalogue.load()

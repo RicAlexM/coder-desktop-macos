@@ -3,8 +3,8 @@ import Darwin
 import Foundation
 
 public extension MutagenDaemon {
-    /// Exclusion migration intentionally leaves the new session paused. Resuming it is a separate user action.
-    /// No file cleanup, flush, or synchronization cycle is performed on behalf of the migration itself.
+    /// Stage the replacement paused, retire its predecessor, then restore the prior running state.
+    /// Excluded files are retained on both endpoints.
     func stageExclusionMigration(
         id: String, expectedPatterns: [String], patterns: [String], syncsVCSMetadata: Bool,
         promptCallback: (@MainActor (String) -> Void)? = nil
@@ -33,7 +33,11 @@ public extension MutagenDaemon {
         let replacementID = try await prepareExclusionReplacement(
             original: original, patterns: patterns, syncsVCSMetadata: syncsVCSMetadata, promptCallback: promptCallback
         )
-        try await finishMetadataUpdate(original: original, replacementID: replacementID, shouldResume: false)
+        guard let replacement = sessionState.first(where: { $0.id == replacementID }) else {
+            throw .sessionUpdateFailure("The replacement session could not be retrieved.")
+        }
+        let shouldResume = replacement.rawSession.labels[FileSyncSession.resumeReplacementLabel] == "true"
+        try await finishMetadataUpdate(original: original, replacementID: replacementID, shouldResume: shouldResume)
     }
 
     internal func prepareExclusionReplacement(
@@ -50,19 +54,28 @@ public extension MutagenDaemon {
                   let backup = replacement.rawSession.labels[FileSyncSession.exclusionBackupLabel]
             else { throw .sessionUpdateFailure("Resolve the previous paused migration first.") }
             try verifyExclusionBackup(id: backup, original: original)
-            try verifyExclusionReplacement(replacement, original: original, patterns: patterns, backup: backup)
+            let resume = replacement.rawSession.labels[FileSyncSession.resumeReplacementLabel]
+            guard resume == "true" || resume == "false" else {
+                throw .sessionUpdateFailure("The pending migration has an invalid resume setting.")
+            }
+            try verifyExclusionReplacement(
+                replacement, original: original, patterns: patterns, backup: backup, shouldResume: resume == "true"
+            )
             return replacement.id
         }
         try ensureMigrationReady(original: original, patterns: patterns)
         let backup = try saveExclusionBackup(original: original)
+        let shouldResume = !original.rawSession.paused
         let replacementID = try await createMetadataReplacement(
-            original: original, syncsVCSMetadata: syncsVCSMetadata, shouldResume: false,
+            original: original, syncsVCSMetadata: syncsVCSMetadata, shouldResume: shouldResume,
             exclusionPatterns: patterns, exclusionBackup: backup, promptCallback: promptCallback
         )
         guard let replacement = sessionState.first(where: { $0.id == replacementID }) else {
             throw .sessionUpdateFailure("The replacement configuration could not be retrieved.")
         }
-        try verifyExclusionReplacement(replacement, original: original, patterns: patterns, backup: backup)
+        try verifyExclusionReplacement(
+            replacement, original: original, patterns: patterns, backup: backup, shouldResume: shouldResume
+        )
         return replacementID
     }
 
@@ -96,14 +109,15 @@ public extension MutagenDaemon {
     }
 
     private func verifyExclusionReplacement(
-        _ replacement: FileSyncSession, original: FileSyncSession, patterns: [String], backup: String
+        _ replacement: FileSyncSession, original: FileSyncSession, patterns: [String],
+        backup: String, shouldResume: Bool
     ) throws(DaemonError) {
         var expected = original.rawSession.configuration
         expected.ignores = patterns
         expected.ignoreSyntax = .mutagen
         var labels = original.rawSession.labels
         labels[FileSyncSession.replacesSessionLabel] = original.id
-        labels[FileSyncSession.resumeReplacementLabel] = "false"
+        labels[FileSyncSession.resumeReplacementLabel] = shouldResume ? "true" : "false"
         labels[FileSyncSession.exclusionBackupLabel] = backup
         let actual = replacement.rawSession
         guard actual.paused, actual.configuration == expected, actual.alpha == original.rawSession.alpha,
