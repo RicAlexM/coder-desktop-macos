@@ -95,20 +95,18 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	return proxy(args[1], req, input, output)
 }
 
-func serve(path string, credentials io.Reader, readiness io.Writer) error {
-	// Credentials arrive on an anonymous pipe. Its closure ends the account session.
-	input := bufio.NewReader(credentials)
+func accountClient(input *bufio.Reader) (*codersdk.Client, error) {
 	line, err := input.ReadBytes('\n')
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var cfg configuration
 	if err := json.Unmarshal(line, &cfg); err != nil {
-		return err
+		return nil, err
 	}
 	deployment, err := url.Parse(cfg.URL)
 	if err != nil || deployment.Host == "" || deployment.User != nil || (deployment.Scheme != "https" && deployment.Scheme != "http") || cfg.Token == "" {
-		return errors.New("invalid account configuration")
+		return nil, errors.New("invalid account configuration")
 	}
 	client := codersdk.New(deployment)
 	client.SetSessionToken(cfg.Token)
@@ -118,6 +116,16 @@ func serve(path string, credentials io.Reader, readiness io.Writer) error {
 			headers.Add(entry.Name, entry.Value)
 		}
 		client.HTTPClient.Transport = &codersdk.HeaderTransport{Provider: codersdk.StaticHeaderProvider{Header: headers}, Transport: http.DefaultTransport}
+	}
+	return client, nil
+}
+
+func serve(path string, credentials io.Reader, readiness io.Writer) error {
+	// Credentials arrive on an anonymous pipe. Its closure ends the account session.
+	input := bufio.NewReader(credentials)
+	client, err := accountClient(input)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

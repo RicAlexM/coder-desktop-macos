@@ -160,22 +160,28 @@ func TestIndependentAccountsAndAliases(t *testing.T) {
 		if catalog.UserID != who.user {
 			t.Fatal("wrong login identity")
 		}
-		for _, hostname := range []string{"project.coder", "DEV.PROJECT.ME.CODER.", "dev.project." + who.name + ".coder"} {
-			agent, err := resolve(catalog, hostname)
-			if err != nil || agent != who.agent {
-				t.Fatalf("incorrect target for %q: %s %v", hostname, agent, err)
-			}
+		checkAccountAliases(t, catalog, who, identities)
+	}
+}
+
+func checkAccountAliases(t *testing.T, catalog snapshot, who identity, identities map[string]identity) {
+	t.Helper()
+	for _, hostname := range []string{"project.coder", "DEV.PROJECT.ME.CODER.", "dev.project." + who.name + ".coder"} {
+		agent, err := resolve(catalog, hostname)
+		if err != nil || agent != who.agent {
+			t.Fatalf("incorrect target for %q: %s %v", hostname, agent, err)
 		}
-		for _, other := range identities {
-			if other.name != who.name {
-				if _, err := resolve(catalog, "dev.project."+other.name+".coder"); err == nil {
-					t.Fatal("cross-account alias accepted")
-				}
-			}
+	}
+	for _, other := range identities {
+		if other.name == who.name {
+			continue
 		}
-		if _, err := resolve(catalog, "arbitrary.example.com"); err == nil {
-			t.Fatal("unknown destination accepted")
+		if _, err := resolve(catalog, "dev.project."+other.name+".coder"); err == nil {
+			t.Fatal("cross-account alias accepted")
 		}
+	}
+	if _, err := resolve(catalog, "arbitrary.example.com"); err == nil {
+		t.Fatal("unknown destination accepted")
 	}
 }
 
@@ -262,67 +268,84 @@ func TestWorkspaceTrafficRelayedThroughPrivateSocket(t *testing.T) {
 	client.SetSessionToken("first")
 	for _, operation := range []string{"directory", "ssh", "rejected", "dial-error"} {
 		t.Run(operation, func(t *testing.T) {
-			path := socketPath(t)
-			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer listener.Close()
-			var stream *net.UnixConn
-			if operation == "ssh" {
-				remotePath := socketPath(t)
-				remoteListener, err := net.ListenUnix("unix", &net.UnixAddr{Name: remotePath, Net: "unix"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer remoteListener.Close()
-				stream, err = net.DialUnix("unix", nil, &net.UnixAddr{Name: remotePath, Net: "unix"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				remote, err := remoteListener.AcceptUnix()
-				if err != nil {
-					t.Fatal(err)
-				}
-				go func() { defer remote.Close(); data, _ := io.ReadAll(remote); _, _ = remote.Write(data) }()
-			}
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				conn, err := listener.AcceptUnix()
-				if err != nil {
-					return
-				}
-				handle(context.Background(), client, conn, func(_ context.Context, _ *codersdk.Client, id uuid.UUID) (agentConnection, error) {
-					if id != identities["first"].agent {
-						t.Errorf("dialed another account's workspace")
-					}
-					if operation == "dial-error" {
-						return nil, errors.New("unavailable")
-					}
-					return fakeAgent{stream: stream, directory: `{"contents":[]}`, fail: operation == "rejected"}, nil
-				})
-			}()
-			var response bytes.Buffer
-			kind, input := "directory", "{}"
-			if operation == "ssh" {
-				kind, input = "ssh", "ssh-wire-data"
-			}
-			err = run([]string{kind, path, "project.coder"}, strings.NewReader(input), &response)
-			if operation == "rejected" || operation == "dial-error" {
-				if err == nil {
-					t.Fatal("rejected connection succeeded")
-				}
-			} else if err != nil {
-				t.Fatal(err)
-			} else if kind == "ssh" && response.String() != input {
-				t.Fatal("SSH relay changed bytes")
-			} else if kind == "directory" && response.String() != `{"contents":[]}` {
-				t.Fatal("folder data mismatch")
-			}
-			<-done
+			checkWorkspaceTraffic(t, client, identities["first"].agent, operation)
 		})
 	}
+}
+
+func sshFixture(t *testing.T) *net.UnixConn {
+	t.Helper()
+	path := socketPath(t)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	stream, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stream.Close() })
+	remote, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { defer remote.Close(); data, _ := io.ReadAll(remote); _, _ = remote.Write(data) }()
+	return stream
+}
+
+func checkWorkspaceTraffic(t *testing.T, client *codersdk.Client, expectedAgent uuid.UUID, operation string) {
+	t.Helper()
+	path := socketPath(t)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var stream *net.UnixConn
+	kind, input, expected := "directory", "{}", `{"contents":[]}`
+	if operation == "ssh" {
+		stream = sshFixture(t)
+		kind, input, expected = "ssh", "ssh-wire-data", "ssh-wire-data"
+	}
+	done := serveFixtureTraffic(t, listener, client, expectedAgent, operation, stream)
+	var response bytes.Buffer
+	err = run([]string{kind, path, "project.coder"}, strings.NewReader(input), &response)
+	if operation == "rejected" || operation == "dial-error" {
+		if err == nil {
+			t.Fatal("rejected connection succeeded")
+		}
+	} else {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.String() != expected {
+			t.Fatalf("%s relay changed bytes: got %q", kind, response.String())
+		}
+	}
+	<-done
+}
+
+func serveFixtureTraffic(t *testing.T, listener *net.UnixListener, client *codersdk.Client, expectedAgent uuid.UUID, operation string, stream *net.UnixConn) <-chan struct{} {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			return
+		}
+		handle(context.Background(), client, conn, func(_ context.Context, _ *codersdk.Client, id uuid.UUID) (agentConnection, error) {
+			if id != expectedAgent {
+				t.Errorf("dialed another account's workspace")
+			}
+			if operation == "dial-error" {
+				return nil, errors.New("unavailable")
+			}
+			return fakeAgent{stream: stream, directory: `{"contents":[]}`, fail: operation == "rejected"}, nil
+		})
+	}()
+	return done
 }
 
 type agentHTTP struct {
