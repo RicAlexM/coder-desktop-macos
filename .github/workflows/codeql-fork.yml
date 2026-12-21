@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 45
     env:
       GIT_TERMINAL_PROMPT: "0"
+      CODEQL_EXTRACTOR_GO_BUILD_TRACING: ${{ matrix.language == 'go' && 'on' || '' }}
     permissions:
       contents: read
       security-events: write
@@ -231,9 +232,12 @@ jobs:
 
       - name: Trace account transport build
         if: matrix.language == 'go'
+        working-directory: Coder-Desktop/AccountTransport
         env:
           CGO_ENABLED: '0'
-        run: go -C Coder-Desktop/AccountTransport build -mod=readonly -o "$RUNNER_TEMP/coder-account-transport" .
+        run: |
+          command -v go
+          go build -a -mod=readonly -o "$RUNNER_TEMP/coder-account-transport" .
 
       - name: Analyze results
         id: analysis
