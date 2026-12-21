@@ -27,6 +27,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     @State private var reviewingExclusions = false
     @State private var migrationConfirmation = false
     @State private var migrationApproved = false
+    @State private var migrationHasUnlistedProblems = false
 
     private var selectedAgent: Agent? {
         vpn.menuState.agents.values.first { $0.primaryHost == remoteHostname }
@@ -158,10 +159,12 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
             Button("Cancel", role: .cancel) {}
             Button("Apply & Resume") { migrationApproved = true; Task { await submit() } }
         } message: {
-            Text("""
-            Sync will briefly pause while the reviewed rules are applied, then resume automatically. \
-            Existing excluded files stay on both sides. The new sync can transfer files that are not excluded.
-            """)
+            Text("Sync will briefly pause while the reviewed rules are applied, then resume automatically. " +
+                "Existing excluded files stay on both sides. The new sync can transfer files that are not excluded." +
+                (migrationHasUnlistedProblems
+                    ? "\n\nMutagen reports additional problems without file paths. Problems outside your new " +
+                    "exclusions may still appear after the sync resumes."
+                    : ""))
         }
         .alert("Error", isPresented: Binding(
             get: { createError != nil },
@@ -293,7 +296,16 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                 createError = .sessionUpdateFailure(ExclusionError.unsupportedSession.localizedDescription)
                 return
             }
-            if !migrationApproved { migrationConfirmation = true; return }
+            if !migrationApproved {
+                await fileSync.refreshSessions()
+                migrationHasUnlistedProblems = fileSync.sessionState.first { $0.id == existingSession.id }?
+                    .errors.contains { error in
+                        if case .excludedProblems = error { return true }
+                        return false
+                    } ?? false
+                migrationConfirmation = true
+                return
+            }
         }
         loading = true
         defer {
@@ -306,7 +318,8 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
             if let existingSession, endpointsAreUnchanged(for: agent), rulesChanged {
                 try await fileSync.stageExclusionMigration(
                     id: existingSession.id, expectedPatterns: currentExclusions, patterns: selectedExclusions,
-                    syncsVCSMetadata: syncsVCSMetadata, promptCallback: { lastPromptMessage = $0 }
+                    syncsVCSMetadata: syncsVCSMetadata, allowUnlistedProblems: migrationHasUnlistedProblems,
+                    promptCallback: { lastPromptMessage = $0 }
                 )
             } else if let existingSession, endpointsAreUnchanged(for: agent) {
                 try await fileSync.updateSessionMetadata(
@@ -329,6 +342,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                 )
             }
         } catch {
+            migrationApproved = false
             createError = error
             return
         }

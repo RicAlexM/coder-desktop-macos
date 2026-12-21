@@ -230,7 +230,7 @@ extension ExclusionPolicyEditor {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
-            Toggle("Keep workspace copies for all home presets", isOn: Binding(
+            Toggle("Allow removal of differing local copies for all home presets", isOn: Binding(
                 get: { workspaceReclaimGroups.isSuperset(of: homeCategoryIDs) },
                 set: { enabled in
                     if enabled {
@@ -240,8 +240,10 @@ extension ExclusionPolicyEditor {
                     }
                 }
             )).disabled(!homeAllowed).padding(.horizontal, 8)
-            Text("Workspace copies are confirmed again when reclaiming local space.")
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
+            Text("When enabled, excluded local files can be removed even if they differ from the workspace. " +
+                "A workspace copy must exist, and you confirm removal in Reclaim Local Space.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(broad + other) { group in
@@ -303,7 +305,7 @@ extension ExclusionPolicyEditor {
             {
                 let authorityCovered = !group.patterns.isEmpty &&
                     authorityCoverage.coveredPatterns(in: group).count == group.patterns.count
-                Toggle("Keep workspace copy when reclaiming", isOn: Binding(
+                Toggle("Allow removal of differing local copies", isOn: Binding(
                     get: { authorityCovered || workspaceReclaimGroups.contains(group.id) },
                     set: { enabled in
                         if enabled {
@@ -314,7 +316,7 @@ extension ExclusionPolicyEditor {
                     }
                 )).font(.caption).disabled(!available || authorityCovered)
                 if authorityCovered {
-                    Text("Covered by a broader workspace-copy preference.")
+                    Text("Already allowed by a broader preset.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }

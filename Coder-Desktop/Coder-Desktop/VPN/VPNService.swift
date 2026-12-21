@@ -17,6 +17,7 @@ protocol VPNService: ObservableObject {
 
 enum VPNServiceState: Equatable {
     case disabled
+    case configuring
     case connecting
     case disconnecting
     case connected
@@ -90,6 +91,7 @@ final class CoderVPNService: NSObject, VPNService {
         guard sysExtnState == .installed else {
             return .failed(.systemExtensionError(sysExtnState))
         }
+        if configurationInProgress { return .configuring }
         guard neState == .enabled || neState == .disabled else {
             return .failed(.networkExtensionError(neState))
         }
@@ -109,6 +111,7 @@ final class CoderVPNService: NSObject, VPNService {
     var onStart: (() -> Void)?
     var onSystemExtensionInstalled: (() -> Void)?
     private var configurationTask: Task<Void, Never>?
+    @Published private(set) var configurationInProgress = false
     var onFailure: ((VPNServiceError) -> Void)?
 
     /// systemExtnDelegate holds a reference to the SystemExtensionDelegate so that it doesn't get
@@ -123,6 +126,10 @@ final class CoderVPNService: NSObject, VPNService {
     }
 
     func start() async {
+        if configurationInProgress {
+            startWhenReady = true
+            return
+        }
         switch tunnelState {
         case .disabled, .failed:
             break
@@ -151,6 +158,8 @@ final class CoderVPNService: NSObject, VPNService {
         let previous = configurationTask
         configurationTask = Task {
             await previous?.value
+            configurationInProgress = true
+            defer { configurationInProgress = false }
             await operation()
         }
     }
@@ -261,7 +270,9 @@ extension CoderVPNService {
             tunnelState = .disconnecting
         // Any -> Invalid
         case (_, .invalid):
-            tunnelState = .failed(.networkExtensionError(.unconfigured))
+            // Removing/replacing a VPN can send a delayed notification from its old manager.
+            // Check the currently saved profile before declaring the new configuration invalid.
+            Task { await checkInvalidVPNConfiguration() }
         @unknown default:
             tunnelState = .disabled
         }

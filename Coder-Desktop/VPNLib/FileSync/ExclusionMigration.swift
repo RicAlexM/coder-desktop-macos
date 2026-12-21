@@ -7,6 +7,7 @@ public extension MutagenDaemon {
     /// Excluded files are retained on both endpoints.
     func stageExclusionMigration(
         id: String, expectedPatterns: [String], patterns: [String], syncsVCSMetadata: Bool,
+        allowUnlistedProblems: Bool = false,
         promptCallback: (@MainActor (String) -> Void)? = nil
     ) async throws(DaemonError) {
         guard !stagingExclusionMigration, !reclaimingLocalSpace else {
@@ -31,7 +32,8 @@ public extension MutagenDaemon {
         )
         try ensureNoOverlappingSession(original)
         let replacementID = try await prepareExclusionReplacement(
-            original: original, patterns: patterns, syncsVCSMetadata: syncsVCSMetadata, promptCallback: promptCallback
+            original: original, patterns: patterns, syncsVCSMetadata: syncsVCSMetadata,
+            allowUnlistedProblems: allowUnlistedProblems, promptCallback: promptCallback
         )
         guard let replacement = sessionState.first(where: { $0.id == replacementID }) else {
             throw .sessionUpdateFailure("The replacement session could not be retrieved.")
@@ -42,6 +44,7 @@ public extension MutagenDaemon {
 
     internal func prepareExclusionReplacement(
         original: FileSyncSession, patterns: [String], syncsVCSMetadata: Bool,
+        allowUnlistedProblems: Bool = false,
         promptCallback: (@MainActor (String) -> Void)?
     ) async throws(DaemonError) -> String {
         let replacements = sessionState.filter { $0.replacesSessionID == original.id }
@@ -63,7 +66,7 @@ public extension MutagenDaemon {
             )
             return replacement.id
         }
-        try ensureMigrationReady(original: original, patterns: patterns)
+        try ensureMigrationReady(original: original, patterns: patterns, allowUnlistedProblems: allowUnlistedProblems)
         let backup = try saveExclusionBackup(original: original)
         let shouldResume = !original.rawSession.paused
         let replacementID = try await createMetadataReplacement(
@@ -79,7 +82,9 @@ public extension MutagenDaemon {
         return replacementID
     }
 
-    private func ensureMigrationReady(original: FileSyncSession, patterns: [String]) throws(DaemonError) {
+    private func ensureMigrationReady(
+        original: FileSyncSession, patterns: [String], allowUnlistedProblems: Bool
+    ) throws(DaemonError) {
         guard original.endpointsConnected else {
             throw .sessionUpdateFailure("Resume this sync and wait for both endpoints to connect.")
         }
@@ -92,19 +97,41 @@ public extension MutagenDaemon {
         } catch {
             throw .sessionUpdateFailure(error.localizedDescription)
         }
-        let blocking = original.errors.filter { error in
-            // A fully identified pre-existing scan problem is safe to leave
-            // behind only when the reviewed rules exclude its path. Unknown,
-            // truncated or transition errors still require normal resolution.
-            if case let .problem(_, .scan, path, _) = error {
-                return !ExclusionPattern.excludesProblemPath(path, using: compiled)
+        try Self.checkExclusionMigrationProblems(
+            original.errors, patterns: compiled, allowUnlistedProblems: allowUnlistedProblems
+        )
+    }
+
+    internal static func checkExclusionMigrationProblems(
+        _ errors: [FileSyncError], patterns: [ExclusionPattern], allowUnlistedProblems: Bool
+    ) throws(DaemonError) {
+        for error in errors {
+            switch error {
+            case let .problem(_, _, path, _):
+                // The replacement starts with a fresh two-way-safe baseline.
+                // Covered scan and transition paths will be ignored on both endpoints.
+                guard ExclusionPattern.excludesProblemPath(path, using: patterns) else {
+                    throw .sessionUpdateFailure("Resolve the sync problem or exclude its path before applying rules. " +
+                        (path.isEmpty ? error.description : "Affected path: " + path))
+                }
+            case .generic:
+                throw .sessionUpdateFailure("Resolve the sync problem before applying rules. " + error.description)
+            case .excludedProblems:
+                continue
             }
-            return true
         }
-        if let first = blocking.first {
-            throw .sessionUpdateFailure(
-                "Resolve the sync problem or exclude its path before applying rules. " + first.description
-            )
+        for error in errors {
+            guard case let .excludedProblems(endpoint, type, count) = error, count > 0 else { continue }
+            let hasListedProblems = errors.contains { listed in
+                guard case let .problem(listedEndpoint, listedType, _, _) = listed else { return false }
+                return listedEndpoint == endpoint && listedType == type
+            }
+            // Mutagen caps its problem list. Only proceed after the user has
+            // acknowledged unlisted problems and all displayed paths are covered.
+            guard allowUnlistedProblems, hasListedProblems else {
+                throw .sessionUpdateFailure("Mutagen has additional unlisted sync problems. " +
+                    "Review and confirm the migration again before applying rules.")
+            }
         }
     }
 

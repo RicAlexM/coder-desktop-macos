@@ -134,6 +134,9 @@ func doRequest(
     for header in headers {
         req.addValue(header.value, forHTTPHeaderField: header.name)
     }
+    if body != nil, req.value(forHTTPHeaderField: "Content-Type") == nil {
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    }
     req.httpBody = body
     let data: Data
     let resp: URLResponse

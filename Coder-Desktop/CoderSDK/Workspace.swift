@@ -6,6 +6,22 @@ public extension Client {
         }
         return try decode(Workspace.self, from: res.data)
     }
+
+    /// Start a stopped workspace using the deployment's existing template and parameter policy.
+    /// Refresh the build first, since an offline agent does not imply a stopped workspace.
+    func startWorkspace(_ id: UUID) async throws(SDKError) -> WorkspaceBuild {
+        let current = try await workspace(id).latest_build
+        guard current.status == "stopped" else { return current }
+
+        let res = try await request("/api/v2/workspaces/\(id.uuidString)/builds", method: .post,
+                                    body: WorkspaceStartRequest())
+        guard res.resp.statusCode == 201 else { throw responseAsError(res) }
+        return try decode(WorkspaceBuild.self, from: res.data)
+    }
+}
+
+struct WorkspaceStartRequest: Encodable, Sendable {
+    let transition = "start"
 }
 
 public struct Workspace: Codable, Identifiable, Sendable {
@@ -23,10 +39,22 @@ public struct Workspace: Codable, Identifiable, Sendable {
 public struct WorkspaceBuild: Codable, Identifiable, Sendable {
     public let id: UUID
     public let resources: [WorkspaceResource]
+    public let status: String?
+    public let transition: String?
 
-    public init(id: UUID, resources: [WorkspaceResource]) {
+    public init(id: UUID, resources: [WorkspaceResource], status: String? = nil, transition: String? = nil) {
         self.id = id
         self.resources = resources
+        self.status = status
+        self.transition = transition
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        resources = try container.decodeIfPresent([WorkspaceResource].self, forKey: .resources) ?? []
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        transition = try container.decodeIfPresent(String.self, forKey: .transition)
     }
 }
 

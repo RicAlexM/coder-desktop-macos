@@ -58,8 +58,10 @@
             )
         }
 
+        // swiftlint:disable:next function_parameter_count
         func stageExclusionMigration(
             id: String, expectedPatterns: [String], patterns: [String], syncsVCSMetadata: Bool,
+            allowUnlistedProblems _: Bool,
             promptCallback _: (@MainActor (String) -> Void)?
         ) async throws(DaemonError) {
             guard let index = sessionState.firstIndex(where: {

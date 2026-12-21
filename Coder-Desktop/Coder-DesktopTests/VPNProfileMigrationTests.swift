@@ -25,6 +25,24 @@ struct VPNProfileMigrationTests {
     }
 
     @Test
+    func reusesOnlyAnUnchangedProfile() throws {
+        let saved = NETunnelProviderProtocol()
+        saved.providerBundleIdentifier = "dev.ricalexm.coderdesktop.VPN"
+        saved.serverAddress = "https://coder.example.com"
+        saved.providerConfiguration = ["token": "test-token"]
+        VPNProfileMigration.markReleaseProfile(saved, released: true)
+        let requested = try #require(saved.copy() as? NETunnelProviderProtocol)
+        #expect(VPNProfileMigration.canReuse(saved: saved, requested: requested))
+        #expect(!VPNProfileMigration.canReuse(saved: nil, requested: requested))
+
+        requested.providerConfiguration?["token"] = "changed-token"
+        #expect(!VPNProfileMigration.canReuse(saved: saved, requested: requested))
+        requested.providerConfiguration = saved.providerConfiguration
+        requested.serverAddress = "https://other.example.com"
+        #expect(!VPNProfileMigration.canReuse(saved: saved, requested: requested))
+    }
+
+    @Test
     func developmentProfileRetainsTheExistingBehavior() {
         let development = NETunnelProviderProtocol()
         development.providerConfiguration = ["token": "test-token"]

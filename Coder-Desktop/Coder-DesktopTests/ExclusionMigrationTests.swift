@@ -83,7 +83,7 @@ extension FileSyncDaemonTests {
     }
 
     @Test
-    func migrationAllowsOnlyScanProblemsCoveredByNewRules() async throws {
+    func migrationAllowsScanProblemsCoveredByNewRules() async throws {
         let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
         let alpha = mutagenAlphaDirectory
         let beta = mutagenBetaDirectory
@@ -133,6 +133,104 @@ extension FileSyncDaemonTests {
             #expect(try FileManager.default.destinationOfSymbolicLink(atPath: path.path()) == target)
         }
         try await daemon.deleteSessions(ids: [staged.id])
+    }
+
+    @Test
+    func migrationAllowsCoveredTransitionProblemsAndConfirmsUnlistedProblems() throws {
+        let patterns = try ExclusionPattern.compile(["/.*", "!/.git", ".terraform"])
+        let covered: [FileSyncError] = [
+            .problem(.alpha, .transition, path: ".local/share/opencode/opencode.db-shm", error: "staging failed"),
+            .problem(.beta, .scan, path: "project/.terraform/provider", error: "absolute link"),
+        ]
+        try MutagenDaemon.checkExclusionMigrationProblems(covered, patterns: patterns, allowUnlistedProblems: false)
+
+        let truncated = covered + [.excludedProblems(.alpha, .transition, 2)]
+        #expect(throws: DaemonError.self) {
+            try MutagenDaemon.checkExclusionMigrationProblems(
+                truncated, patterns: patterns, allowUnlistedProblems: false
+            )
+        }
+        try MutagenDaemon.checkExclusionMigrationProblems(truncated, patterns: patterns, allowUnlistedProblems: true)
+        let blocking: [FileSyncError] = [
+            .problem(.alpha, .transition, path: "project/source.swift", error: "staging failed"),
+            .problem(.beta, .scan, path: ".git/objects/link", error: "absolute link"),
+            .generic("Connection failure"),
+            .excludedProblems(.alpha, .scan, 1),
+        ]
+        for error in blocking {
+            #expect(throws: DaemonError.self) {
+                try MutagenDaemon.checkExclusionMigrationProblems(
+                    truncated + [error], patterns: patterns, allowUnlistedProblems: true
+                )
+            }
+        }
+    }
+
+    @Test
+    // swiftlint:disable:next function_body_length
+    func migrationPreservesExcludedFilesWithTransitionAndTruncatedScanProblems() async throws {
+        let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
+        let alphaHomeState = mutagenAlphaDirectory.appending(path: ".local")
+        let betaHomeState = mutagenBetaDirectory.appending(path: ".local")
+        let betaToolState = mutagenBetaDirectory.appending(path: ".codex")
+        for directory in [alphaHomeState, betaHomeState, betaToolState] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        let localFile = alphaHomeState.appending(path: "local.txt")
+        let remoteFile = betaHomeState.appending(path: "remote.txt")
+        try "local".write(to: localFile, atomically: true, encoding: .utf8)
+        try "remote".write(to: remoteFile, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: alphaHomeState.path())
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: alphaHomeState.path())
+        }
+        let target = tempDir.appending(path: "outside").path()
+        for index in 0 ..< 12 {
+            try FileManager.default.createSymbolicLink(atPath: betaToolState.appending(path: "link-\(index)").path(),
+                                                       withDestinationPath: target)
+        }
+        try await daemon.createSession(arg: .init(
+            alpha: .init(path: mutagenAlphaDirectory.path(), protocolKind: .local),
+            beta: .init(path: mutagenBetaDirectory.path(), protocolKind: .local)
+        ))
+        #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
+            await daemon.refreshSessions()
+            guard let session = daemon.sessionState.first, case .ok = session.status else { return false }
+            let transition = session.errors.contains {
+                if case let .problem(.alpha, .transition, path, _) = $0 { return path == ".local/remote.txt" }
+                return false
+            }
+            let unlisted = session.errors.contains {
+                if case .excludedProblems(.beta, .scan, _) = $0 { return true }
+                return false
+            }
+            return transition && unlisted && session.endpointsConnected
+        })
+        let original = try #require(daemon.sessionState.first)
+        let rules = ["/.*", "!/.git"]
+        await #expect(throws: DaemonError.self) {
+            try await daemon.stageExclusionMigration(id: original.id, expectedPatterns: [], patterns: rules,
+                                                     syncsVCSMetadata: false)
+        }
+        #expect(daemon.sessionState.first?.id == original.id)
+        try await daemon.stageExclusionMigration(id: original.id, expectedPatterns: [], patterns: rules,
+                                                 syncsVCSMetadata: false, allowUnlistedProblems: true)
+        let replacement = try #require(daemon.sessionState.first)
+        #expect(replacement.id != original.id)
+        #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
+            await daemon.refreshSessions()
+            guard let session = daemon.sessionState.first, case .ok = session.status else { return false }
+            return session.endpointsConnected && session.errors.isEmpty
+        })
+        #expect(try String(contentsOf: localFile, encoding: .utf8) == "local")
+        #expect(try String(contentsOf: remoteFile, encoding: .utf8) == "remote")
+        #expect(!FileManager.default.fileExists(atPath: alphaHomeState.appending(path: "remote.txt").path()))
+        for index in 0 ..< 12 {
+            #expect(try FileManager.default.destinationOfSymbolicLink(
+                atPath: betaToolState.appending(path: "link-\(index)").path()
+            ) == target)
+        }
+        try await daemon.deleteSessions(ids: [replacement.id])
     }
 
     @Test

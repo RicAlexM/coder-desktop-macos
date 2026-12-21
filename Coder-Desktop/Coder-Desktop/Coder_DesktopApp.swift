@@ -146,6 +146,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             name: .NEVPNStatusDidChange,
             object: nil
         )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(sessionDidBecomeActive(_:)),
+            name: NSWorkspace.sessionDidBecomeActiveNotification,
+            object: nil
+        )
         vpn.onSystemExtensionInstalled = { [weak vpn, weak state] in
             guard let vpn, let state else { return }
             vpn.restoreNetworkExtensionConfiguration(proto: state.tunnelProviderProtocol())
@@ -155,6 +161,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+    }
+
+    @objc private func sessionDidBecomeActive(_: Notification) {
+        if vpn.neState == .awaitingConsoleSession, state.hasSession {
+            state.reconfigure()
+        }
     }
 
     /// This function MUST eventually call `NSApp.reply(toApplicationShouldTerminate: true)`

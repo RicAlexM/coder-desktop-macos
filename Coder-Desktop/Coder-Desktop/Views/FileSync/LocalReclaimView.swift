@@ -44,10 +44,11 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
             Text("Reclaim Local Space · " + session.agentHost).font(.headline)
             Text(session.alphaPath).font(.caption).foregroundStyle(.secondary)
             if canPreferWorkspace, receipt == nil {
-                Toggle("Use configured workspace copies", isOn: $preferWorkspace)
+                Toggle("Allow removal of differing local copies", isOn: $preferWorkspace)
                     .onChange(of: preferWorkspace) { _, _ in startScan() }
                     .disabled(busy && previewTask == nil)
-                Text("Allow stale local copies in configured categories when workspace files exist. " +
+                Text("For the categories below, local files can be removed even if they differ from the workspace. " +
+                    "A workspace copy must exist. " +
                     "Git and /.mutagen remain protected.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text(workspaceCategoryNames).font(.caption).foregroundStyle(.secondary)
@@ -150,7 +151,7 @@ struct LocalReclaimView<FS: FileSyncDaemon>: View {
             .disabled(busy)
             Spacer()
             if preview?.usesWorkspaceCopy(for: item.path) == true {
-                Text("Workspace copy").font(.caption).foregroundStyle(.secondary)
+                Text("Workspace version kept").font(.caption).foregroundStyle(.secondary)
             }
             Text(formatted(item.allocatedBytes)).foregroundStyle(.secondary)
         }

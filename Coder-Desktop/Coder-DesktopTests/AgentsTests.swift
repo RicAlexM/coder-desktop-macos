@@ -115,7 +115,7 @@ struct AgentsTests {
         vpn.state = .connected
         vpn.menuState = .init(
             agents: createMockAgents(count: Theme.defaultVisibleAgents - 1),
-            workspaces: [UUID(): Workspace(id: UUID(), name: "offline")]
+            workspaces: [UUID(): Workspace(id: UUID(), name: "offline", buildStatus: .stopped)]
         )
 
         try await ViewHosting.host(view) {
@@ -123,6 +123,7 @@ struct AgentsTests {
                 let forEach = try view.find(ViewType.ForEach.self)
                 #expect(forEach.count == Theme.defaultVisibleAgents)
                 #expect(throws: Never.self) { try view.find(text: "offline.coder") }
+                #expect(throws: Never.self) { try view.find(button: "Start Workspace") }
             }
         }
     }

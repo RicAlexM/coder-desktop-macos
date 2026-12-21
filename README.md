@@ -13,6 +13,11 @@ management for code-sharing workspaces.
 
 ## What this fork adds
 
+### Workspace controls
+
+- Select **Start Workspace** below a stopped workspace in the menu bar.
+  The menu shows its startup status while Coder provisions the workspace.
+
 ### Git metadata synchronization
 
 - **Per-folder control.** Edit a synchronized folder in the Coder File Sync
@@ -48,7 +53,7 @@ management for code-sharing workspaces.
 - The preview shows excluded disk usage and the verified reclaimable portion,
   with progress throughout local and workspace verification. Matching subtrees
   are offered even if other files in the same directory differ.
-- Choose workspace-copy preferences per home category in the global,
+- Allow removal of differing local copies per home category in the global,
   per-workspace or folder exclusion policy. The master option enables all home
   categories. Confirm the preferences again when reclaiming. Corresponding
   workspace copies must exist; Git, Mutagen and local-only paths remain protected.

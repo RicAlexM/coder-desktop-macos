@@ -42,6 +42,14 @@ class AppState: ObservableObject {
 
     var client: Client?
 
+    @Published private(set) var workspaceStartRequests: Set<UUID> = []
+
+    func startWorkspace(_ id: UUID) async throws(SDKError) -> WorkspaceBuild? {
+        guard let client, workspaceStartRequests.insert(id).inserted else { return nil }
+        defer { workspaceStartRequests.remove(id) }
+        return try await client.startWorkspace(id)
+    }
+
     @Published var useLiteralHeaders: Bool = UserDefaults.standard.bool(forKey: Keys.useLiteralHeaders) {
         didSet {
             reconfigure()

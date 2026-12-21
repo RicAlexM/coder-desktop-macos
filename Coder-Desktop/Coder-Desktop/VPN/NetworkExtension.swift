@@ -1,8 +1,10 @@
 import NetworkExtension
 import os
+import Security
 
 enum NetworkExtensionState: Equatable {
     case unconfigured
+    case awaitingConsoleSession
     case disabled
     case enabled
     case failed(String)
@@ -11,6 +13,8 @@ enum NetworkExtensionState: Equatable {
         switch self {
         case .unconfigured:
             "NetworkExtension not configured, try logging in again"
+        case .awaitingConsoleSession:
+            "Initial VPN approval requires the active macOS login session"
         case .enabled:
             "NetworkExtension tunnel enabled"
         case .disabled:
@@ -28,9 +32,11 @@ extension CoderVPNService {
     func restoreNetworkExtensionConfig(proto: NETunnelProviderProtocol?) async {
         do {
             let tm = try await getTunnelManager()
-            if let proto, VPNProfileMigration.requiresReplacement(
-                saved: tm.protocolConfiguration as? NETunnelProviderProtocol, requested: proto
-            ) {
+            if let proto, !tm.isEnabled || tm.connection.status == .invalid ||
+                VPNProfileMigration.requiresReplacement(
+                    saved: tm.protocolConfiguration as? NETunnelProviderProtocol, requested: proto
+                )
+            {
                 await configureNetworkExtension(proto: proto)
                 return
             }
@@ -45,33 +51,88 @@ extension CoderVPNService {
     }
 
     func configureNetworkExtension(proto: NETunnelProviderProtocol) async {
-        // removing the old tunnels, rather than reconfiguring ensures that configuration changes
-        // are picked up.
+        logger.info("configuring Coder VPN profile")
+        let tm: NETunnelProviderManager
+        let isNewProfile: Bool
+        var awaitingAuthorization = false
+        var networkAuthorization: AuthorizationRef?
+        defer {
+            if let networkAuthorization { AuthorizationFree(networkAuthorization, .destroyRights) }
+            if awaitingAuthorization { AppActivationPolicy.endVPNAuthorization() }
+        }
         do {
-            try await removeNetworkExtension()
+            (tm, isNewProfile) = try await prepareNetworkManager(proto: proto)
         } catch {
-            logger.error("remove tunnel failed: \(error)")
-            neState = .failed("Failed to remove configuration: \(error.description)")
+            logger.error("could not prepare VPN profile: \(error.localizedDescription)")
+            neState = .failed("Failed to prepare VPN configuration: \(error.localizedDescription)")
             return
         }
-        logger.debug("inserting new tunnel")
+        if isNewProfile {
+            AppActivationPolicy.beginVPNAuthorization()
+            awaitingAuthorization = true
+            if VPNProfileMigration.awaitingConsoleSession {
+                // Ask NetworkExtension to obtain network authorization in this login session.
+                // macOS still decides whether additional VPN consent is required.
+                let result = AuthorizationCreate(nil, nil, [.interactionAllowed, .extendRights], &networkAuthorization)
+                guard result == errAuthorizationSuccess, let networkAuthorization else {
+                    logger.error("could not create a VPN authorization reference: \(result)")
+                    neState = .awaitingConsoleSession
+                    return
+                }
+                tm.setAuthorization(networkAuthorization)
+                logger.info("provided a VPN authorization reference for the background login session")
+            }
+        }
 
-        let tm = NETunnelProviderManager()
         tm.localizedDescription = "Coder"
         tm.protocolConfiguration = proto
+        tm.isEnabled = true
 
-        logger.debug("saving new tunnel")
+        logger.info("saving Coder VPN profile")
         do {
             try await tm.saveToPreferences()
+            try await tm.loadFromPreferences()
+            guard tm.isEnabled, ownsTunnel(tm) else {
+                neState = .failed("macOS did not save or enable the Coder VPN configuration.")
+                return
+            }
             serverAddress = proto.serverAddress
             neState = .disabled
+            logger.info("verified Coder VPN profile")
         } catch {
             // This typically fails when the user declines the permission dialog
             logger.error("save tunnel failed: \(error)")
-            neState = .failed(
-                "Failed to save configuration: \(error.localizedDescription)"
-            )
+            neState = VPNProfileMigration.awaitingConsoleSession && awaitingAuthorization
+                ? .awaitingConsoleSession
+                : .failed("Failed to save configuration: \(error.localizedDescription)")
         }
+    }
+
+    private func prepareNetworkManager(
+        proto: NETunnelProviderProtocol
+    ) async throws -> (NETunnelProviderManager, Bool) {
+        let tunnels = try await NETunnelProviderManager.loadAllFromPreferences().filter(ownsTunnel)
+        if tunnels.count == 1, let existing = tunnels.first,
+           VPNProfileMigration.canReuse(saved: existing.protocolConfiguration as? NETunnelProviderProtocol,
+                                        requested: proto)
+        {
+            return (existing, false)
+        }
+        // A changed configuration, stale signing identity or duplicate profile requires recreation.
+        for tunnel in tunnels {
+            try await tunnel.removeFromPreferences()
+        }
+        let manager = NETunnelProviderManager()
+        try await manager.loadFromPreferences()
+        return (manager, true)
+    }
+
+    func checkInvalidVPNConfiguration() async {
+        guard !configurationInProgress, neState == .enabled || neState == .disabled else { return }
+        let current = try? await getTunnelManager()
+        guard !configurationInProgress, neState == .enabled || neState == .disabled else { return }
+        if current?.isEnabled == true, current?.connection.status != .invalid { return }
+        neState = .unconfigured
     }
 
     func removeNetworkExtension() async throws(VPNServiceError) {

@@ -140,7 +140,11 @@ struct MenuItemView: View {
                 }.buttonStyle(.plain).padding(.trailing, 3)
                 MenuItemIcons(item: item, wsURL: wsURL)
             }
-            if isExpanded {
+            if case let .offlineWorkspace(workspace) = item,
+               isExpanded || [.stopped, .starting, .pending].contains(workspace.buildStatus)
+            {
+                OfflineWorkspaceActions(workspace: workspace)
+            } else if isExpanded {
                 Group {
                     switch (loadingApps, hasApps) {
                     case (true, _):
@@ -198,6 +202,114 @@ struct MenuItemView: View {
             } else {
                 logger.error("Could not find agent '\(agent.id)' in workspace '\(item.wsName)' resources")
             }
+        }
+    }
+}
+
+struct OfflineWorkspaceActions: View {
+    @EnvironmentObject private var state: AppState
+    let workspace: Workspace
+
+    @State private var latestBuild: WorkspaceBuild?
+    @State private var checking = true
+    @State private var startError: String?
+
+    private var workspaceID: UUID { workspace.id }
+
+    private var buildStatus: String? {
+        if let latestBuild { return latestBuild.status }
+        switch workspace.buildStatus {
+        case .stopped: return "stopped"
+        case .starting: return "starting"
+        case .stopping: return "stopping"
+        case .running: return "running"
+        case .failed: return "failed"
+        case .pending: return "pending"
+        case .canceling: return "canceling"
+        case .canceled: return "canceled"
+        case .deleting: return "deleting"
+        case .deleted: return "deleted"
+        default: return nil
+        }
+    }
+
+    private var starting: Bool {
+        state.workspaceStartRequests.contains(workspaceID) || buildStatus == "starting" ||
+            (buildStatus == "pending" && latestBuild?.transition == "start")
+    }
+
+    private var shouldMonitor: Bool {
+        workspace.buildStatus == .unknown || workspace.buildStatus == .pending || starting
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if starting {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Starting workspace…")
+                }.foregroundStyle(.secondary)
+            } else if buildStatus == "stopped" {
+                Button {
+                    Task { await start() }
+                } label: {
+                    Label("Start Workspace", systemImage: "play.fill")
+                }.buttonStyle(.bordered)
+            } else if checking, buildStatus == nil {
+                ProgressView().controlSize(.small)
+            } else {
+                Text(statusMessage).foregroundStyle(.secondary)
+            }
+            if let startError {
+                Text(startError).font(.caption).foregroundStyle(.red)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 32)
+        .padding(.vertical, 5)
+        .task(id: shouldMonitor) {
+            if shouldMonitor { await refreshStatus() } else { checking = false }
+        }
+        .onChange(of: workspace.buildStatus) { latestBuild = nil }
+    }
+
+    private var statusMessage: String {
+        switch buildStatus {
+        case "running": "Waiting for workspace agents…"
+        case "stopping": "Stopping workspace…"
+        case "pending": "Workspace build pending…"
+        case "failed": "Workspace build failed. Open the workspace for details."
+        case "canceling": "Canceling workspace build…"
+        case "canceled": "Workspace build canceled."
+        case "deleting", "deleted": "Workspace is being removed."
+        default: "Workspace status unavailable."
+        }
+    }
+
+    private func start() async {
+        startError = nil
+        do {
+            if let build = try await state.startWorkspace(workspaceID) {
+                latestBuild = build
+            }
+        } catch {
+            startError = error.localizedDescription
+        }
+    }
+
+    private func refreshStatus() async {
+        while !Task.isCancelled, let client = state.client {
+            if !state.workspaceStartRequests.contains(workspaceID) {
+                do {
+                    let build = try await client.workspace(workspaceID).latest_build
+                    if !state.workspaceStartRequests.contains(workspaceID) { latestBuild = build }
+                } catch {
+                    // Fall back to the live VPN workspace status if the REST request fails.
+                    if !state.workspaceStartRequests.contains(workspaceID) { latestBuild = nil }
+                }
+            }
+            checking = false
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
         }
     }
 }

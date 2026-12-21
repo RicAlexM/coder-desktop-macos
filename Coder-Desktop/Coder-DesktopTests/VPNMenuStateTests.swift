@@ -294,3 +294,37 @@ struct VPNMenuStateTests {
         #expect(state.invalidAgents.isEmpty)
     }
 }
+
+extension VPNMenuStateTests {
+    @Test
+    mutating func stoppedWorkspaceIsShownEvenWithAStaleAgent() throws {
+        let workspaceID = UUID()
+        let agentID = UUID()
+        state.upsertWorkspace(Vpn_Workspace.with {
+            $0.id = workspaceID.uuidData
+            $0.name = "workspace"
+            $0.status = .running
+        })
+        state.upsertAgent(Vpn_Agent.with {
+            $0.id = agentID.uuidData
+            $0.workspaceID = workspaceID.uuidData
+            $0.name = "dev"
+            $0.fqdn = ["workspace.coder"]
+        })
+        #expect(state.sorted.first?.id == agentID)
+
+        state.upsertWorkspace(Vpn_Workspace.with {
+            $0.id = workspaceID.uuidData
+            $0.name = "workspace"
+            $0.status = .stopped
+        })
+        let item = try #require(state.sorted.first)
+        guard case let .offlineWorkspace(workspace) = item else {
+            Issue.record("Expected a stopped workspace row")
+            return
+        }
+        #expect(state.sorted.count == 1)
+        #expect(workspace.id == workspaceID)
+        #expect(workspace.buildStatus == .stopped)
+    }
+}

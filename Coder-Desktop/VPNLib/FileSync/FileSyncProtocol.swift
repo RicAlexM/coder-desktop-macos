@@ -18,8 +18,10 @@ public protocol FileSyncDaemon: ObservableObject {
         syncsVCSMetadata: Bool,
         promptCallback: (@MainActor (String) -> Void)?
     ) async throws(DaemonError)
+    // swiftlint:disable:next function_parameter_count
     func stageExclusionMigration(
         id: String, expectedPatterns: [String], patterns: [String], syncsVCSMetadata: Bool,
+        allowUnlistedProblems: Bool,
         promptCallback: (@MainActor (String) -> Void)?
     ) async throws(DaemonError)
     func inspectGitMetadata(alpha: Endpoint, beta: Endpoint) async throws -> GitMetadataPreflight
@@ -69,8 +71,10 @@ public extension FileSyncDaemon {
         throw LocalReclaimError.unavailable
     }
 
+    // swiftlint:disable:next function_parameter_count
     func stageExclusionMigration(
         id _: String, expectedPatterns _: [String], patterns _: [String], syncsVCSMetadata _: Bool,
+        allowUnlistedProblems _: Bool,
         promptCallback _: (@MainActor (String) -> Void)?
     ) async throws(DaemonError) {
         throw .sessionUpdateFailure("Exclusion migration is unavailable for this daemon.")

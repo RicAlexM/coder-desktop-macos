@@ -28,6 +28,18 @@ def parent_version(tag):
     return tuple(map(int, match.groups())) if match else None
 
 
+def previous_fork_tag(fork, tag):
+    def version(release_tag):
+        match = REVISION.fullmatch(release_tag)
+        return (*parent_version(match[1]), int(match[2])) if match else None
+
+    target = version(tag)
+    previous = [release["tag_name"] for release in fork
+                if not release["draft"] and not release.get("prerelease", False)
+                and (candidate := version(release["tag_name"])) and candidate < target]
+    return max(previous, key=version, default="")
+
+
 def choose(upstream, fork, tags, manual):
     parents = sorted({
         release["tag_name"] for release in upstream
@@ -145,6 +157,7 @@ def main():
     # Keep the internal build number above prior development and revision-1 installers.
     outputs = {
         "release": "true", "tag": tag, "parent": parent, "commit": commit,
+        "previous": previous_fork_tag(fork, tag), "upstream_commit": upstream_commit,
         "recovery_run": recovery_run, "replacement": str(bool(replacement)).lower(),
         "version": tag[1:], "build": f"{parent[1:]}.{30000 + revision}",
         "latest": str(parent == latest_parent).lower(),

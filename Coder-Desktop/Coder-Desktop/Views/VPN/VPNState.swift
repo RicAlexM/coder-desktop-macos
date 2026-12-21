@@ -18,6 +18,24 @@ struct VPNState<VPN: VPNService>: View {
                 Text("Sign in to use Coder Desktop")
                     .font(.body)
                     .foregroundColor(.secondary)
+            case (.configuring, _):
+                VStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Configuring Coder VPN…")
+                    Text("Approve the macOS VPN permission if prompted. Check the Mac’s other displays " +
+                        "if the prompt is missing.").font(.caption)
+                }
+                .foregroundStyle(.secondary)
+                .vpnStateMessage()
+            case (.failed(.networkExtensionError(.awaitingConsoleSession)), _):
+                VStack(spacing: 8) {
+                    Text("VPN approval is waiting for your active macOS login session.")
+                    Text("Switch to this account on the Mac’s main desktop. Coder will resume setup automatically.")
+                        .font(.caption)
+                    Button("Retry VPN configuration") { state.reconfigure() }
+                }
+                .foregroundStyle(.secondary)
+                .vpnStateMessage()
             case (.failed(.networkExtensionError(.unconfigured)), _):
                 VStack {
                     Text("The system VPN requires reconfiguration")

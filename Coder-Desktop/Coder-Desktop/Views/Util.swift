@@ -46,6 +46,24 @@ public extension View {
 }
 
 @MainActor
+enum AppActivationPolicy {
+    private(set) static var awaitingVPNAuthorization = false
+
+    static func beginVPNAuthorization() {
+        awaitingVPNAuthorization = true
+        NSApp.setActivationPolicy(.regular)
+        appActivate()
+    }
+
+    static func endVPNAuthorization() {
+        awaitingVPNAuthorization = false
+        if !NSApp.windows.contains(where: { $0.level != .statusBar && $0.isVisible }) {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+}
+
+@MainActor
 private struct ActivationPolicyModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
@@ -55,7 +73,9 @@ private struct ActivationPolicyModifier: ViewModifier {
                 NSApp.setActivationPolicy(.regular)
             }
             .onDisappear {
-                if NSApp.windows.count(where: { $0.level != .statusBar && $0.isVisible }) <= 1 {
+                if !AppActivationPolicy.awaitingVPNAuthorization,
+                   NSApp.windows.count(where: { $0.level != .statusBar && $0.isVisible }) <= 1
+                {
                     NSApp.setActivationPolicy(.accessory)
                 }
             }

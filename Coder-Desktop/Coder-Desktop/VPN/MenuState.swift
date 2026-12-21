@@ -142,6 +142,13 @@ enum AgentStatus: Int, Equatable, Comparable {
 struct Workspace: Identifiable, Equatable, Comparable {
     let id: UUID
     let name: String
+    let buildStatus: Vpn_Workspace.Status
+
+    init(id: UUID, name: String, buildStatus: Vpn_Workspace.Status = .unknown) {
+        self.id = id
+        self.name = name
+        self.buildStatus = buildStatus
+    }
 
     static func < (lhs: Workspace, rhs: Workspace) -> Bool {
         lhs.name.localizedCompare(rhs.name) == .orderedAscending
@@ -218,7 +225,7 @@ struct VPNMenuState {
 
     mutating func upsertWorkspace(_ workspace: Vpn_Workspace) {
         guard let wsID = UUID(uuidData: workspace.id) else { return }
-        workspaces[wsID] = Workspace(id: wsID, name: workspace.name)
+        workspaces[wsID] = Workspace(id: wsID, name: workspace.name, buildStatus: workspace.status)
         // Check if we can associate any invalid agents with this workspace
         invalidAgents.filter { agent in
             agent.workspaceID == workspace.id
@@ -239,9 +246,11 @@ struct VPNMenuState {
     }
 
     var sorted: [VPNMenuItem] {
-        var items = agents.values.map { VPNMenuItem.agent($0) }
+        // A stop update can arrive before the stale agents have been removed.
+        let visibleAgents = agents.values.filter { workspaces[$0.wsID]?.buildStatus != .stopped }
+        var items = visibleAgents.map { VPNMenuItem.agent($0) }
         // Workspaces with no agents are shown as offline
-        let workspacesWithAgents = Set(agents.values.map(\.wsID))
+        let workspacesWithAgents = Set(visibleAgents.map(\.wsID))
         items += workspaces.values
             .filter { !workspacesWithAgents.contains($0.id) }
             .map { VPNMenuItem.offlineWorkspace($0) }

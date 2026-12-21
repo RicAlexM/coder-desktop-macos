@@ -34,6 +34,33 @@ struct VPNStateTests {
     }
 
     @Test
+    func configuringState() async throws {
+        defer { state.clearSession() }
+        vpn.state = .configuring
+
+        try await ViewHosting.host(view) {
+            try await sut.inspection.inspect { view in
+                _ = try view.find(text: "Configuring Coder VPN…")
+                _ = try view.find(text: "Approve the macOS VPN permission if prompted. " +
+                    "Check the Mac’s other displays if the prompt is missing.")
+            }
+        }
+    }
+
+    @Test
+    func awaitingConsoleSessionState() async throws {
+        defer { state.clearSession() }
+        vpn.state = .failed(.networkExtensionError(.awaitingConsoleSession))
+
+        try await ViewHosting.host(view) {
+            try await sut.inspection.inspect { view in
+                _ = try view.find(text: "VPN approval is waiting for your active macOS login session.")
+                _ = try view.find(button: "Retry VPN configuration")
+            }
+        }
+    }
+
+    @Test
     func connectingState() async throws {
         defer { state.clearSession() }
         vpn.state = .connecting

@@ -41,6 +41,8 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       parent: ${{ steps.plan.outputs.parent }}
       commit: ${{ steps.plan.outputs.commit }}
+      previous: ${{ steps.plan.outputs.previous }}
+      upstream_commit: ${{ steps.plan.outputs.upstream_commit }}
       version: ${{ steps.plan.outputs.version }}
       build: ${{ steps.plan.outputs.build }}
       latest: ${{ steps.plan.outputs.latest }}
@@ -199,6 +201,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.commit }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -211,6 +214,8 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
           PARENT: ${{ needs.plan.outputs.parent }}
           COMMIT: ${{ needs.plan.outputs.commit }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+          UPSTREAM_COMMIT: ${{ needs.plan.outputs.upstream_commit }}
           LATEST: ${{ needs.plan.outputs.latest }}
         run: |
           set -euo pipefail
@@ -218,10 +223,8 @@ jobs:
           if existing="$(gh release view "$TAG" --json isDraft,targetCommitish 2>/dev/null)"; then
             jq -e --arg commit "$COMMIT" '.isDraft and .targetCommitish == $commit' <<< "$existing"
           else
-            {
-              printf 'Based on [upstream %s](https://github.com/coder/coder-desktop-macos/releases/tag/%s).\n\n' "$PARENT" "$PARENT"
-              cat FORK-RELEASE-NOTES.md
-            } > "$RUNNER_TEMP/release-notes.md"
+            python3 scripts/fork-release/release_notes.py "$TAG" "$PARENT" "$COMMIT" "$PREVIOUS" \
+              "$UPSTREAM_COMMIT" > "$RUNNER_TEMP/release-notes.md"
             gh release create "$TAG" --draft --target "$COMMIT" --title "$TAG" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
