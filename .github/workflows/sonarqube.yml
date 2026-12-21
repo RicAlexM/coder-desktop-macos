@@ -63,6 +63,19 @@ jobs:
             --test-reporter=lcov --test-reporter-destination=coverage-reports/installer-quit.lcov \
             scripts/tests/test_quit_coder_client.cjs
 
+      - name: Set up Go for transport analysis
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: Coder-Desktop/AccountTransport/go.mod
+          cache-dependency-path: Coder-Desktop/AccountTransport/go.sum
+
+      - name: Run account transport tests and generate coverage
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go -C Coder-Desktop/AccountTransport test -mod=readonly -coverprofile="$RUNNER_TEMP/account.cover" ./...
+          sed 's#^dev.ricalexm.coderdesktop/transport/#Coder-Desktop/AccountTransport/#' "$RUNNER_TEMP/account.cover" > coverage-reports/account.cover
+
       - name: Scan and evaluate quality gate
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:

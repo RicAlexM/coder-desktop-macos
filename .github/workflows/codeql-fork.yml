@@ -39,6 +39,9 @@ jobs:
           - language: actions
             runner: ubuntu-latest
             build-mode: none
+          - language: go
+            runner: ubuntu-latest
+            build-mode: manual
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,6 +59,13 @@ jobs:
       - name: Setup mise
         if: matrix.language == 'swift'
         uses: ./.github/actions/setup-mise
+
+      - name: Setup Go for account transport analysis
+        if: matrix.language == 'go'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: Coder-Desktop/AccountTransport/go.mod
+          cache-dependency-path: Coder-Desktop/AccountTransport/go.sum
 
       - name: Report runner resources
         if: matrix.language == 'swift'
@@ -77,7 +87,9 @@ jobs:
           DEPENDENCY_HASH: ${{ hashFiles('Coder-Desktop/Package.resolved', 'Coder-Desktop/Proto/**', 'Coder-Desktop/project.yml', 'Makefile', 'mise.toml', 'mise.lock') }}
         run: |
           toolchain=$( { sw_vers -buildVersion; xcodebuild -version; xcrun swiftc --version; } | shasum -a 256 | cut -c1-16 )
-          echo "key=swift-compiled-intel-x86_64-v1-$toolchain-$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+          prefix="swift-compiled-intel-x86_64-v1-$toolchain-"
+          echo "key=$prefix$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+          echo "restore-prefix=$prefix" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled Swift package cache
         if: matrix.language == 'swift'
@@ -86,6 +98,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: ${{ steps.swift-cache-key.outputs.key }}
+          restore-keys: ${{ steps.swift-cache-key.outputs.restore-prefix }}
           path: |
             ${{ runner.temp }}/swift-packages
             ${{ runner.temp }}/codeql-deriveddata/Build
@@ -215,6 +228,12 @@ jobs:
         timeout-minutes: 30
         run: |
           python3 scripts/replay-codeql-swift.py "$RUNNER_TEMP/codeql-native-build.log" "$GITHUB_WORKSPACE"
+
+      - name: Trace account transport build
+        if: matrix.language == 'go'
+        env:
+          CGO_ENABLED: '0'
+        run: go -C Coder-Desktop/AccountTransport build -mod=readonly -o "$RUNNER_TEMP/coder-account-transport" .
 
       - name: Analyze results
         id: analysis

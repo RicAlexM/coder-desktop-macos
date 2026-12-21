@@ -15,6 +15,17 @@ membership. Coder employees should ask in Slack for an invite to the Coder team;
 external contributors need their own membership and must swap out Coder's team ID
 and bundle identifiers.
 
+The fork builds its per-account Coder transport using Go, with the toolchain
+version pinned in `Coder-Desktop/AccountTransport/go.mod`. Install Go with
+toolchain auto-selection enabled before running `make`. The normal build
+produces the universal embedded executable for Intel and Apple Silicon.
+
+When changing the transport dependencies, verify the locked module with
+`go test -mod=readonly` and the macOS and Linux builds. Go's tidy command also
+loads the upstream Coder SDK's own test dependencies, so check whether newly
+introduced modules are needed by the transport or its tests using
+`go list -deps -test -mod=readonly`.
+
 ## Setting Up the Development Environment
 
 To ensure a consistent and reliable development environment, we use

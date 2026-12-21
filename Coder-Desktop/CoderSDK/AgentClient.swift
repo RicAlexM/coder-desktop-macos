@@ -1,8 +1,11 @@
 public final class AgentClient: Sendable {
+    public typealias DirectoryRequest = @Sendable (LSRequest) async throws(SDKError) -> LSResponse
     let agentURL: URL
+    let directoryRequest: DirectoryRequest?
 
-    public init(agentHost: String) {
+    public init(agentHost: String, directoryRequest: DirectoryRequest? = nil) {
         agentURL = URL(string: "http://\(agentHost):4")!
+        self.directoryRequest = directoryRequest
     }
 
     func request(

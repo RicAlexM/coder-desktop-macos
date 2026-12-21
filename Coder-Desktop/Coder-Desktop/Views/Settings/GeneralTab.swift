@@ -1,21 +1,23 @@
 import LaunchAtLogin
 import SwiftUI
+import VPNLib
 
 struct GeneralTab<VPN: VPNService>: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var updater: UpdaterService
     @EnvironmentObject var vpn: VPN
-    @AppStorage(CoderConnectionMode.preferenceKey) private var connectionMode: CoderConnectionMode = .automatic
+    @AppStorage(CoderConnectMode.preferenceKey) private var connectionMode: CoderConnectMode = .account
     var body: some View {
         Form {
             Section {
                 LaunchAtLogin.Toggle("Launch at login")
             }
-            Section {
-                Toggle(isOn: vpn.usesHeadlessConnection ? .constant(true) : $state.stopVPNOnQuit) {
-                    Text("Stop Coder Connect on quit")
+            if !vpn.usesAccountConnection {
+                Section {
+                    Toggle(isOn: $state.stopVPNOnQuit) {
+                        Text("Stop Coder Connect on quit")
+                    }
                 }
-                .disabled(vpn.usesHeadlessConnection)
             }
             Section {
                 Toggle(isOn: $state.startVPNOnLaunch) {
@@ -24,13 +26,11 @@ struct GeneralTab<VPN: VPNService>: View {
             }
             Section {
                 Picker("Connection mode", selection: $connectionMode) {
-                    ForEach(CoderConnectionMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
+                    ForEach(CoderConnectMode.allCases) { mode in Text(mode.title).tag(mode) }
                 }
-                Text("Automatic uses headless mode in background login sessions. Headless mode requires a Mac " +
-                    "administrator, shares the connection with local users, and disconnects when Coder Desktop " +
-                    "closes. Changes take effect when the app reopens.")
+                Text("Per-user connections support File Sync, workspace browsing, SSH and IDE access. " +
+                    "The macOS VPN also supports other network applications and shares access with local users. " +
+                    "Reopen Coder Desktop to apply changes.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

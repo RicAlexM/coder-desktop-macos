@@ -200,6 +200,7 @@ runtime=(
   "$SYSEXT/Contents/Frameworks/CoderSDK.framework/Versions/A/CoderSDK"
   "Contents/Resources/mutagen-darwin-amd64"
   "Contents/Resources/mutagen-darwin-arm64"
+  "Contents/Resources/coder-account-transport"
 )
 for path in "${runtime[@]}"; do
   args+=(--code-signature-flags "$path:runtime")
@@ -223,6 +224,7 @@ done
 args+=(
   --binary-identifier "Contents/Resources/mutagen-darwin-amd64:darwin_amd64"
   --binary-identifier "Contents/Resources/mutagen-darwin-arm64:darwin_arm64"
+  --binary-identifier "Contents/Resources/coder-account-transport:com.coder.Coder-Desktop.AccountTransport"
 )
 
 # Xcode derives the signed entitlements from the target's entitlements file
@@ -237,6 +239,7 @@ args+=(
   # dictionary. Having none means the same, but match it anyway.
   --entitlements-xml-file "Contents/Resources/mutagen-darwin-amd64:$ENTITLEMENTS/empty.plist"
   --entitlements-xml-file "Contents/Resources/mutagen-darwin-arm64:$ENTITLEMENTS/empty.plist"
+  --entitlements-xml-file "Contents/Resources/coder-account-transport:$ENTITLEMENTS/empty.plist"
 )
 
 "$RCODESIGN" sign "${key_args[@]}" "${args[@]}" "$APP" 1>&2

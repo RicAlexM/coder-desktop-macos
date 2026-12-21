@@ -66,7 +66,9 @@ jobs:
           DEPENDENCY_HASH: ${{ hashFiles('Coder-Desktop/Package.resolved', 'Coder-Desktop/Proto/**', 'Coder-Desktop/project.yml', 'Coder-Desktop/Coder-Desktop.xctestplan', 'Makefile', 'mise.toml', 'mise.lock') }}
         run: |
           toolchain=$( { sw_vers -buildVersion; xcodebuild -version; xcrun swiftc --version; } | shasum -a 256 | cut -c1-16 )
-          echo "key=swift-compiled-native-test-$(uname -m)-v1-$toolchain-$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+          prefix="swift-compiled-native-test-$(uname -m)-v1-$toolchain-"
+          echo "key=$prefix$DEPENDENCY_HASH" >> "$GITHUB_OUTPUT"
+          echo "restore-prefix=$prefix" >> "$GITHUB_OUTPUT"
 
       - name: Restore compiled native Swift packages
         if: github.repository == 'RicAlexM/coder-desktop-macos'
@@ -75,6 +77,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: ${{ steps.native-cache-key.outputs.key }}
+          restore-keys: ${{ steps.native-cache-key.outputs.restore-prefix }}
           path: |
             ${{ runner.temp }}/swift-packages
             ${{ runner.temp }}/test-deriveddata/Build
@@ -126,10 +129,13 @@ jobs:
             CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO DEPLOYMENT_LOCATION=NO \
             test-without-building
 
-      - name: Verify headless network routing and DNS cleanup
-        if: ${{ !cancelled() && steps.native-build.conclusion == 'success' && github.repository == 'RicAlexM/coder-desktop-macos' && github.event_name != 'pull_request' }}
-        timeout-minutes: 3
-        run: bash scripts/tests/headless-network-smoke.sh "$RUNNER_TEMP/test-deriveddata/Build/Products/Debug" "$RUNNER_TEMP/swift-packages"
+      - name: Verify account-local workspace routing and socket ownership
+        if: ${{ !cancelled() && steps.native-build.conclusion == 'success' && github.repository == 'RicAlexM/coder-desktop-macos' }}
+        timeout-minutes: 8
+        env:
+          CODER_TEST_FOREIGN_PEER: '1'
+          CGO_ENABLED: '0'
+        run: go -C Coder-Desktop/AccountTransport test -mod=readonly ./...
 
       - name: Verify installer normal quit in the user's login session
         if: ${{ !cancelled() && steps.native-build.conclusion == 'success' && github.repository == 'RicAlexM/coder-desktop-macos' && github.event_name != 'pull_request' }}

@@ -2,10 +2,10 @@
 
 **RicAlexM fork of [Coder Desktop](https://github.com/coder/coder-desktop-macos)**
 
-Coder Desktop connects your Mac to your Coder workspaces as though they were on
-your local network, with no port-forwarding required. This fork extends the
-native application with configurable file synchronization and local storage
-management for code-sharing workspaces.
+Coder Desktop brings Coder workspaces into your Mac workflow. This fork
+extends the native application with independent per-account connections,
+configurable file synchronization and local storage management for code-sharing
+workspaces.
 
 [Download the latest fork release](https://github.com/RicAlexM/coder-desktop-macos/releases/latest) ·
 [Upstream documentation](https://coder.com/docs/user-guides/desktop) ·
@@ -13,19 +13,19 @@ management for code-sharing workspaces.
 
 ## What this fork adds
 
-### Headless Coder Connect
+### Per-account Coder Connect
 
-- **Settings → General → Connection mode** defaults to Automatic. A background
-  macOS login, such as a separate Jump Desktop session, uses the installed
-  Coder helper and the official signed Coder tunnel engine. You can also select
-  Headless explicitly for a remote Mac, or macOS VPN for the standard provider.
-- Headless connections require a macOS administrator account, use the same
-  Coder sign-in and menu-bar controls, and support workspace DNS and File Sync.
-  The connection is shared by local accounts on the Mac, and only one Coder
-  connection can run at a time. Closing the owning app disconnects it.
-- Headless mode avoids the first-time NetworkExtension VPN profile authorization
-  that macOS presents in the active console session. The signed installer still
-  requires its usual administrator approval.
+- File Sync, workspace browsing, SSH and desktop IDE connections use the
+  signed-in user's Coder account through a private socket. Separate macOS
+  users can connect simultaneously to different deployments and workspaces.
+- Coder Connect works in background remote login sessions and closes when
+  Coder Desktop quits. The app configures workspace SSH hostnames for the
+  current user automatically.
+- Existing sync sessions stay with their original Coder account. Other Coder
+  accounts have independent synchronization state.
+- Choose **Settings → General → macOS VPN** when other applications require
+  transparent workspace networking. This mode uses the Mac's system VPN
+  and shares its routes with other local users.
 
 ### Workspace controls
 

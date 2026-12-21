@@ -109,14 +109,16 @@ struct LastPing: Equatable, Hashable {
 
 enum AgentStatus: Int, Equatable, Comparable {
     case okay = 0
-    case connecting = 1
-    case high_latency = 2
-    case no_recent_handshake = 3
-    case off = 4
+    case available = 1
+    case connecting = 2
+    case high_latency = 3
+    case no_recent_handshake = 4
+    case off = 5
 
     var description: String {
         switch self {
         case .okay: "Connected"
+        case .available: "Available"
         case .connecting: "Connecting..."
         case .high_latency: "Connected, but with high latency" // Message currently unused
         case .no_recent_handshake: "Could not establish a connection to the agent. Retrying..."
@@ -126,7 +128,7 @@ enum AgentStatus: Int, Equatable, Comparable {
 
     var color: Color {
         switch self {
-        case .okay: .green
+        case .okay, .available: .green
         case .high_latency: .yellow
         case .no_recent_handshake: .red
         case .off: .secondary

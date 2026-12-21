@@ -148,9 +148,10 @@ public struct GitMetadataPreflight: Identifiable, Sendable {
         case .local:
             command = ["/bin/sh", "-s", "--"] + arguments
         case let .ssh(host):
-            // Match the daemon's direct SSH connection and never use a user's wildcard ProxyCommand.
+            // Match the account transport used by the sync daemon.
             let remote = (["/bin/sh", "-s", "--"] + arguments.map(shellQuote)).joined(separator: " ")
-            command = ["/usr/bin/ssh", "-F", "none", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+            command = ["/usr/bin/ssh", "-F", AccountTransportPaths.activeSSHConfiguration,
+                       "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                        "-o", "ConnectTimeout=10", "--", host, remote]
         }
         return try await Subprocess.data(for: command, standardInput: script)

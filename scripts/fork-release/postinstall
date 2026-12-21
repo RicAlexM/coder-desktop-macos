@@ -41,9 +41,16 @@ if [[ -e "$LEGACY" || -L "$LEGACY" || -e "$OFFICIAL_PLIST" || -L "$OFFICIAL_PLIS
     fi
 fi
 
-# The installed app and helper have been verified. Use the public macOS network
-# service API with the installer's existing administrative authorization.
-# The bundle identifiers, not the displayed names, identify the services.
-if ! "$(dirname "$0")/vpn-profile-migration"; then
-    echo "Coder VPN cleanup could not be completed; the installed app remains available." >&2
+# Retire the legacy shared connections once, using the installer's existing
+# authorization and the exact Coder provider identifiers. Profiles created
+# afterwards by explicitly choosing macOS VPN must survive normal updates.
+[[ ! -L "$BACKUPS" ]]
+/usr/bin/install -d -o root -g wheel -m 700 "$BACKUPS"
+vpn_migration_marker="$BACKUPS/per-account-vpn-migrated"
+if [[ ! -f "$vpn_migration_marker" ]]; then
+    if "$(dirname "$0")/vpn-profile-migration"; then
+        /usr/bin/install -o root -g wheel -m 600 /dev/null "$vpn_migration_marker"
+    else
+        echo "Coder VPN cleanup could not be completed; the installed app remains available." >&2
+    fi
 fi

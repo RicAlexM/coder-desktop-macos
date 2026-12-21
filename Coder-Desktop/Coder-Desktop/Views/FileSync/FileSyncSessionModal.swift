@@ -207,7 +207,8 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
             )
         }
         .sheet(isPresented: $pickingRemote) {
-            FilePicker(host: remoteHostname!, outputAbsPath: $remotePath)
+            FilePicker(host: remoteHostname!, outputAbsPath: $remotePath,
+                       useAccountConnection: vpn.usesAccountConnection)
                 .frame(width: 300, height: 400)
         }
     }

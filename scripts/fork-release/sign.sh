@@ -127,6 +127,7 @@ for arch in amd64 arm64; do
     sign --identifier "darwin_$arch" "$temp_dir/agents/darwin_$arch"
     sign --identifier "darwin_$arch" "$APP/Contents/Resources/mutagen-darwin-$arch"
 done
+sign --identifier "$ID.AccountTransport" "$APP/Contents/Resources/coder-account-transport"
 # Keep the original flat archive member names expected by Mutagen.
 (cd "$temp_dir/agents" && COPYFILE_DISABLE=1 tar --no-xattrs -czf "$agents" -- *)
 for embedded in "$SPARKLE"/XPCServices/*.xpc "$SPARKLE/Updater.app" "$SPARKLE/Autoupdate"; do

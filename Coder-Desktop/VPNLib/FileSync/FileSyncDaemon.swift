@@ -32,10 +32,12 @@ public class MutagenDaemon: FileSyncDaemon {
 
     private var mutagenProcess: Subprocess?
     private let mutagenPath: URL!
-    let mutagenDataDirectory: URL
-    private let mutagenDaemonSocket: URL
+    private let sshConfigPath: String
+    let originalMutagenDataDirectory: URL
+    var mutagenDataDirectory: URL
+    var mutagenDaemonSocket: URL
 
-    public let logFile: URL
+    public internal(set) var logFile: URL
 
     /// Managing sync sessions could take a while, especially with prompting
     let sessionMgmtReqTimeout: Duration = .seconds(15)
@@ -48,13 +50,15 @@ public class MutagenDaemon: FileSyncDaemon {
     /// Protect start & stop transitions against re-entrancy
     private let transition = AsyncSemaphore(value: 1)
 
-    public init(mutagenPath: URL? = nil,
+    public init(mutagenPath: URL? = nil, sshConfigPath: String = "none",
                 mutagenDataDirectory: URL = FileManager.default.urls(
                     for: .applicationSupportDirectory,
                     in: .userDomainMask
                 ).first!.appending(path: "Coder Desktop").appending(path: "Mutagen"))
     {
         self.mutagenPath = mutagenPath
+        self.sshConfigPath = sshConfigPath
+        originalMutagenDataDirectory = mutagenDataDirectory
         self.mutagenDataDirectory = mutagenDataDirectory
         mutagenDaemonSocket = mutagenDataDirectory.appending(path: "daemon").appending(path: "daemon.sock")
         logFile = mutagenDataDirectory.appending(path: "daemon.log")
@@ -69,7 +73,9 @@ public class MutagenDaemon: FileSyncDaemon {
 
     public func tryStart() async {
         if case .failed = state { state = .stopped }
-        if Bundle.main.object(forInfoDictionaryKey: "MigrateLegacyForkSyncState") as? Bool == true {
+        if mutagenDataDirectory == originalMutagenDataDirectory,
+           Bundle.main.object(forInfoDictionaryKey: "MigrateLegacyForkSyncState") as? Bool == true
+        {
             let source = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
                 .first!.appending(path: "Coder Desktop Fork/Mutagen")
             do {
@@ -252,7 +258,7 @@ public class MutagenDaemon: FileSyncDaemon {
             "MUTAGEN_SSH_PATH": "/usr/bin",
             // Do not use `~/.ssh/config`, as it may contain an entry for
             // '*.<hostnameSuffix' that uses `coder ssh`.
-            "MUTAGEN_SSH_CONFIG_PATH": "none",
+            "MUTAGEN_SSH_CONFIG_PATH": sshConfigPath,
         ]
         logger.info("setting mutagen data directory: \(self.mutagenDataDirectory.path, privacy: .public)")
         return process
