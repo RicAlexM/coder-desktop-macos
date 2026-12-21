@@ -6,7 +6,6 @@ import VPNProto
 
 actor Manager {
     let cfg: ManagerConfig
-    let callbacks: ManagerCallbacks
     let telemetryEnricher: TelemetryEnricher
 
     let tunnelDaemon: TunnelDaemon
@@ -28,9 +27,8 @@ actor Manager {
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "manager")
 
     // swiftlint:disable:next function_body_length cyclomatic_complexity
-    init(cfg: ManagerConfig, callbacks: ManagerCallbacks = .networkExtension) async throws(ManagerError) {
+    init(cfg: ManagerConfig) async throws(ManagerError) {
         self.cfg = cfg
-        self.callbacks = callbacks
         telemetryEnricher = TelemetryEnricher()
         guard let dest else {
             // This should never happen
@@ -74,7 +72,7 @@ actor Manager {
                 headers: cfg.literalHeaders,
                 component: .helper
             ) { progress in
-                callbacks.progress(.downloading, progress)
+                pushProgress(stage: .downloading, downloadProgress: progress)
             }
         } catch {
             throw .download(error)
@@ -84,7 +82,7 @@ actor Manager {
             if cfg.dangerousDisableSignatureValidation {
                 logger.warning("Skipping code signature validation of downloaded binary (disabled by configuration)")
             } else {
-                callbacks.progress(.validating, nil)
+                pushProgress(stage: .validating)
                 try Validator.validateSignature(binaryPath: dest)
             }
             try await Validator.validateVersion(binaryPath: dest, serverVersion: buildInfo.version)
@@ -93,8 +91,6 @@ actor Manager {
             try? FileManager.default.removeItem(at: dest)
             throw .validation(error)
         }
-
-        guard await !callbacks.isCancelled() else { throw .cancelled }
 
         // Without this, the TUN fd isn't recognised as a socket in the
         // spawned process, and the tunnel fails to start.
@@ -106,17 +102,11 @@ actor Manager {
 
         do {
             try tunnelDaemon = await TunnelDaemon(binaryPath: dest) { err in
-                Task { await callbacks.ended("Tunnel daemon: \(err.description)") }
+                Task { try? await NEXPCServerDelegate.cancelProvider(error:
+                    makeNSError(suffix: "TunnelDaemon", desc: "Tunnel daemon: \(err.description)")) }
             }
         } catch {
-            _ = fcntl(cfg.tunFd, F_SETFD, FD_CLOEXEC)
             throw .tunnelSetup(error)
-        }
-        // Only the Coder daemon needs to inherit this descriptor.
-        guard fcntl(cfg.tunFd, F_SETFD, FD_CLOEXEC) != -1 else {
-            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            try? await tunnelDaemon.close()
-            throw .cloexec(error)
         }
         speaker = await Speaker<Vpn_ManagerMessage, Vpn_TunnelMessage>(
             writeFD: tunnelDaemon.writeHandle,
@@ -125,7 +115,6 @@ actor Manager {
         do {
             try await speaker.handshake()
         } catch {
-            try? await tunnelDaemon.close()
             throw .handshake(error)
         }
 
@@ -146,13 +135,14 @@ actor Manager {
             }
         } catch {
             logger.error("tunnel read loop failed: \(error.localizedDescription, privacy: .public)")
-            await abort()
-            await callbacks.ended("Tunnel read loop failed: \(error.localizedDescription)")
+            try await tunnelDaemon.close()
+            try await NEXPCServerDelegate.cancelProvider(error:
+                makeNSError(suffix: "Manager", desc: "Tunnel read loop failed: \(error.localizedDescription)"))
             return
         }
         logger.info("tunnel read loop exited")
-        await abort()
-        await callbacks.ended(nil)
+        try await tunnelDaemon.close()
+        try await NEXPCServerDelegate.cancelProvider(error: nil)
     }
 
     func handleMessage(_ msg: Vpn_TunnelMessage) {
@@ -162,7 +152,7 @@ actor Manager {
         }
         switch msgType {
         case .peerUpdate:
-            Task { await callbacks.peerUpdate(msg.peerUpdate) }
+            Task { try? await appXPCServerDelegate.onPeerUpdate(update: msg.peerUpdate) }
         case let .log(logMsg):
             writeVpnLog(logMsg)
         case .networkSettings, .start, .stop, .wake:
@@ -178,7 +168,7 @@ actor Manager {
         switch msgType {
         case let .networkSettings(ns):
             do {
-                try await callbacks.applySettings(ns)
+                try await NEXPCServerDelegate.applyTunnelNetworkSettings(diff: ns)
                 try? await rpc.sendReply(.with { resp in
                     resp.networkSettings = .with { settings in
                         settings.success = true
@@ -198,7 +188,7 @@ actor Manager {
     }
 
     func startVPN() async throws(ManagerError) {
-        callbacks.progress(.startingTunnel, nil)
+        pushProgress(stage: .startingTunnel)
         logger.info("sending start rpc")
         let resp: Vpn_TunnelMessage
         do {
@@ -231,6 +221,16 @@ actor Manager {
             throw .errorResponse(msg: startResp.errorMessage)
         }
         logger.info("startVPN done")
+    }
+
+    /// Notifies the tunnel that the system has woken from sleep.
+    func wake() async {
+        logger.info("sending wake rpc")
+        do {
+            try await speaker.wake()
+        } catch {
+            logger.error("wake rpc failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     func stopVPN() async throws(ManagerError) {
@@ -280,16 +280,8 @@ actor Manager {
     }
 }
 
-extension Manager {
-    /// Notifies the tunnel that the system has woken from sleep.
-    func wake() async {
-        logger.info("sending wake rpc")
-        do {
-            try await speaker.wake()
-        } catch {
-            logger.error("wake rpc failed: \(error.localizedDescription, privacy: .public)")
-        }
-    }
+func pushProgress(stage: ProgressStage, downloadProgress: DownloadProgress? = nil) {
+    Task { try? await appXPCServerDelegate.onProgress(stage: stage, downloadProgress: downloadProgress) }
 }
 
 struct ManagerConfig {
@@ -300,8 +292,7 @@ struct ManagerConfig {
     let dangerousDisableSignatureValidation: Bool
 }
 
-enum ManagerError: LocalizedError {
-    case cancelled
+enum ManagerError: Error {
     case download(DownloadError)
     case fileError(String)
     case tunnelSetup(TunnelDaemonError)
@@ -317,8 +308,6 @@ enum ManagerError: LocalizedError {
 
     var description: String {
         switch self {
-        case .cancelled:
-            "Connection cancelled."
         case let .download(err):
             "Download error: \(err.localizedDescription)"
         case let .fileError(msg):
@@ -350,7 +339,6 @@ enum ManagerError: LocalizedError {
     }
 
     var localizedDescription: String { description }
-    var errorDescription: String? { description }
 }
 
 func writeVpnLog(_ log: Vpn_Log) {

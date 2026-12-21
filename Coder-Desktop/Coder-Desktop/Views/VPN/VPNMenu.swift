@@ -41,10 +41,11 @@ struct VPNMenu<VPN: VPNService, FS: FileSyncDaemon>: View {
                     }.toggleStyle(.switch)
                         .disabled(vpnDisabled)
                 }
-                if vpn.usesHeadlessConnection {
-                    Text("Headless connection · Shared with local users")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                Text(vpn.usesAccountConnection ? "Private to this macOS account" : "Shared macOS VPN")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let error = vpn.sshConfigurationError {
+                    Text(error).font(.caption).foregroundStyle(.red)
                 }
                 Divider()
                 Text("Workspaces")

@@ -76,10 +76,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         autoUpdater = UpdaterService()
         AppState.migrateOriginalPreferencesIfNeeded()
         let state = AppState(onChange: vpn.configureTunnelProviderProtocol)
-        vpn.onStart = {
-            // We don't need this to have finished before the VPN actually starts
-            Task { await state.refreshDeploymentConfig() }
-        }
         if state.startVPNOnLaunch {
             vpn.startWhenReady = true
         }
@@ -89,12 +85,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         #elseif arch(x86_64)
             let mutagenBinary = "mutagen-darwin-amd64"
         #endif
+        Self.prepareConnectionMode(vpn)
         let fileSyncDaemon = MutagenDaemon(
-            mutagenPath: Bundle.main.url(forResource: mutagenBinary, withExtension: nil)
+            mutagenPath: Bundle.main.url(forResource: mutagenBinary, withExtension: nil),
+            sshConfigPath: AccountTransportPaths.activeSSHConfiguration
         )
-        Task {
-            await fileSyncDaemon.tryStart()
-        }
+        Self.configureConnection(vpn: vpn, state: state, daemon: fileSyncDaemon)
         self.fileSyncDaemon = fileSyncDaemon
         urlHandler = URLHandler(state: state, vpn: vpn)
         super.init()
@@ -113,6 +109,55 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    private static func prepareConnectionMode(_ vpn: CoderVPNService) {
+        if vpn.usesAccountConnection {
+            try? AccountTransportPaths.prepare()
+        } else {
+            do {
+                try AccountTransportPaths.updateIDEConfiguration(hosts: [], installInclude: false)
+            } catch {
+                vpn.sshConfigurationError = error.localizedDescription
+            }
+        }
+    }
+
+    private static func configureConnection(vpn: CoderVPNService, state: AppState, daemon: MutagenDaemon) {
+        let initialDeployment = state.baseAccessURL
+        let initialToken = state.sessionToken
+        vpn.beforeAccountConnect = { await daemon.stop() }
+        vpn.onAccountConnected = { deployment, userID in
+            let sameSavedLogin = initialDeployment == deployment && initialToken != nil
+                && state.sessionToken == initialToken
+            let declined = daemon.declinedLegacyAssignment(deployment: deployment, userID: userID)
+            let assignLegacy = !daemon.hasUnassignedLegacySessions
+                || (!declined && (sameSavedLogin || Self.reviewLegacySyncs()))
+            await daemon.selectCoderAccount(deployment: deployment, userID: userID, assignLegacy: assignLegacy)
+        }
+        vpn.onAccountDisconnected = { await daemon.stop() }
+        vpn.onStart = { [weak vpn] in
+            Task { await state.refreshDeploymentConfig() }
+            guard let vpn, !vpn.usesAccountConnection else { return }
+            Task {
+                guard let client = state.client, let deployment = state.baseAccessURL,
+                      let token = state.sessionToken, let user = try? await client.user("me"),
+                      state.sessionToken == token, state.baseAccessURL == deployment, vpn.state == .connected
+                else { return }
+                await vpn.onAccountConnected?(deployment, user.id)
+            }
+        }
+    }
+
+    private static func reviewLegacySyncs() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Use your existing sync folders?"
+        alert.informativeText = "Existing sync sessions have no saved account identity. " +
+            "Only assign them to this Coder sign-in if they belong to this account and deployment."
+        alert.addButton(withTitle: "Use Existing Folders")
+        alert.addButton(withTitle: "Keep Separate")
+        appActivate()
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     func applicationDidFinishLaunching(_: Notification) {
@@ -156,8 +201,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let vpn, let state else { return }
             vpn.restoreNetworkExtensionConfiguration(proto: state.tunnelProviderProtocol())
         }
-        if vpn.usesHeadlessConnection {
-            vpn.onHeadlessStateChanged = { [weak self] state in self?.menuBar?.updateHeadlessState(state) }
+        if vpn.usesAccountConnection {
+            vpn.onAccountStateChanged = { [weak self] state in self?.menuBar?.updateAccountState(state) }
             vpn.configureTunnelProviderProtocol(proto: state.tunnelProviderProtocol())
         } else {
             vpn.installSystemExtension()
@@ -178,7 +223,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// This function MUST eventually call `NSApp.reply(toApplicationShouldTerminate: true)`
     /// or return `.terminateNow`
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
-        let shouldStopVPN = state.stopVPNOnQuit || vpn.usesHeadlessConnection
+        let shouldStopVPN = state.stopVPNOnQuit || vpn.usesAccountConnection
         Task {
             async let vpnTask: Void = {
                 if shouldStopVPN {
@@ -187,6 +232,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }()
             async let fileSyncTask: Void = self.fileSyncDaemon.stop()
             _ = await (vpnTask, fileSyncTask)
+            AccountTransportPaths.cleanup()
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -264,7 +310,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension AppDelegate {
     @objc private func vpnDidUpdate(_ notification: Notification) {
-        guard !vpn.usesHeadlessConnection,
+        guard !vpn.usesAccountConnection,
               let connection = notification.object as? NETunnelProviderSession,
               let proto = connection.manager.protocolConfiguration as? NETunnelProviderProtocol,
               proto.providerBundleIdentifier == extensionBundle.bundleIdentifier,

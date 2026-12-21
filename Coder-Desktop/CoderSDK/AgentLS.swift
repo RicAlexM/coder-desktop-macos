@@ -1,5 +1,6 @@
 public extension AgentClient {
     func listAgentDirectory(_ req: LSRequest) async throws(SDKError) -> LSResponse {
+        if let directoryRequest { return try await directoryRequest(req) }
         let res = try await request("/api/v0/list-directory", method: .post, body: req)
         guard res.resp.statusCode == 200 else {
             throw responseAsError(res)

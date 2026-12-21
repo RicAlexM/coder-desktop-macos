@@ -304,3 +304,4 @@ release/
 
 # Embedded mutagen resources
 Coder-Desktop/Resources/mutagen-*
+Coder-Desktop/Resources/coder-account-transport*

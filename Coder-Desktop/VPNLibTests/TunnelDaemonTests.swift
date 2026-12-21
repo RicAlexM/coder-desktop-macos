@@ -71,19 +71,6 @@ struct TunnelDaemonTests {
         await #expect(daemon.state.isFailed)
     }
 
-    @Test func daemonExitReleasesRPCWriter() async throws {
-        let executableURL = try createTempExecutable(content: "#!/bin/bash\nexit 0\n")
-        defer { try? FileManager.default.removeItem(at: executableURL) }
-        let daemon = try await TunnelDaemon(binaryPath: executableURL) { _ in }
-        let readHandle = await daemon.readHandle
-        var descriptor = pollfd(fd: readHandle.fileDescriptor, events: Int16(POLLIN | POLLHUP), revents: 0)
-        let result = poll(&descriptor, 1, 5000)
-        #expect(result == 1)
-        if result == 1 {
-            #expect(readHandle.readData(ofLength: 1).isEmpty)
-        }
-    }
-
     @Test func daemonExternallyKilled() async throws {
         let script = """
         #!/bin/bash

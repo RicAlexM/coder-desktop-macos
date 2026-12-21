@@ -13,7 +13,8 @@ extension LocalReclaimInventory {
             let arguments = batch.flatMap { [workspaceAuthoritativePaths.contains($0) ? "workspace" : "match", $0] }
             let command = (["python3", "-"] + ([root] + arguments).map(shellQuote)).joined(separator: " ")
             let process = Subprocess([
-                "/usr/bin/ssh", "-F", "none", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                "/usr/bin/ssh", "-F", AccountTransportPaths.activeSSHConfiguration,
+                "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                 "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
                 "--", host, command,
             ])

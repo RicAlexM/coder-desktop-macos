@@ -33,7 +33,7 @@ class MenuBarController {
         }
     }
 
-    func updateHeadlessState(_ state: VPNServiceState) {
+    func updateAccountState(_ state: VPNServiceState) {
         switch state {
         case .connecting, .disconnecting:
             startAnimation()

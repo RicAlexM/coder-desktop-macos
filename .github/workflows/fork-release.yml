@@ -167,6 +167,7 @@ jobs:
           for executable in \
             "$app/Contents/MacOS/Coder Desktop" \
             "$app/Contents/MacOS/dev.ricalexm.coderdesktop.Helper" \
+            "$app/Contents/Resources/coder-account-transport" \
             "$app/Contents/Library/SystemExtensions/dev.ricalexm.coderdesktop.VPN.systemextension/Contents/MacOS/dev.ricalexm.coderdesktop.VPN"; do
             architectures=" $(lipo -archs "$executable") "
             [[ "$architectures" == *" arm64 "* && "$architectures" == *" x86_64 "* ]]

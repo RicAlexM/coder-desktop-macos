@@ -3,6 +3,12 @@ description: "Install the pinned tools and fetch release tags required for fork 
 runs:
   using: "composite"
   steps:
+    - name: Setup account transport Go toolchain
+      uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      with:
+        go-version-file: Coder-Desktop/AccountTransport/go.mod
+        cache-dependency-path: Coder-Desktop/AccountTransport/go.sum
+
     - name: Fetch upstream release tags for the fork
       if: github.repository == 'RicAlexM/coder-desktop-macos'
       shell: bash

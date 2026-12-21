@@ -10,26 +10,26 @@ enum VPNMigrationTests {
         let upstream = profile("upstream", VPNService.upstreamProvider, "Coder")
         let fork = profile("fork", VPNService.forkProvider, "Coder 2")
         let unrelated = profile("other", "com.example.vpn", "Other")
-        let renamed = profile("fork", VPNService.forkProvider, "Coder")
+        let renamed = profile("fork-2", VPNService.forkProvider, "Coder")
         let occupied = profile("unrelated", nil, "Coder")
 
         let migration = try VPNMigrationPlan.make(services: [upstream, fork, unrelated])
-        precondition(migration.remove == ["upstream"] && migration.rename == "fork")
+        precondition(migration.remove == ["upstream", "fork"])
 
         let firstInstall = try VPNMigrationPlan.make(services: [upstream, unrelated])
-        precondition(firstInstall.remove == ["upstream"] && firstInstall.rename == nil)
+        precondition(firstInstall.remove == ["upstream"])
 
-        let alreadyMigrated = try VPNMigrationPlan.make(services: [renamed, unrelated])
-        precondition(alreadyMigrated.remove.isEmpty && alreadyMigrated.rename == nil)
+        let alreadyMigrated = try VPNMigrationPlan.make(services: [unrelated])
+        precondition(alreadyMigrated.remove.isEmpty)
 
         let retry = try VPNMigrationPlan.make(services: [fork, unrelated])
-        precondition(retry.remove.isEmpty && retry.rename == "fork")
+        precondition(retry.remove == ["fork"])
 
         let collision = try VPNMigrationPlan.make(services: [fork, occupied])
-        precondition(collision.remove.isEmpty && collision.rename == nil)
+        precondition(collision.remove == ["fork"])
 
         let multiple = try VPNMigrationPlan.make(services: [fork, renamed, unrelated])
-        precondition(multiple.remove.isEmpty && multiple.rename == nil)
+        precondition(multiple.remove == ["fork", "fork-2"])
 
         let activeUpstream = profile("upstream", VPNService.upstreamProvider, "Coder", disconnected: false)
         let activeFork = profile("fork", VPNService.forkProvider, "Coder 2", disconnected: false)

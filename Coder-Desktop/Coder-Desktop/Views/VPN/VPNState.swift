@@ -21,9 +21,13 @@ struct VPNState<VPN: VPNService>: View {
             case (.configuring, _):
                 VStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Configuring Coder VPN…")
-                    Text("Approve the macOS VPN permission if prompted. Check the Mac’s other displays " +
-                        "if the prompt is missing.").font(.caption)
+                    if vpn.usesAccountConnection {
+                        Text("Configuring your Coder connection…")
+                    } else {
+                        Text("Configuring Coder VPN…")
+                        Text("Approve the macOS VPN permission if prompted. Check the Mac’s other displays " +
+                            "if the prompt is missing.").font(.caption)
+                    }
                 }
                 .foregroundStyle(.secondary)
                 .vpnStateMessage()

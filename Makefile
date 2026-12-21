@@ -33,6 +33,7 @@ SWIFT_VERSION := 6.0
 
 
 MUTAGEN_RESOURCES := mutagen-agents.tar.gz mutagen-darwin-arm64 mutagen-darwin-amd64
+ACCOUNT_TRANSPORT := $(PROJECT)/Resources/coder-account-transport
 ifndef MUTAGEN_VERSION
 MUTAGEN_VERSION:=$(shell grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$$' $(PROJECT)/Resources/.mutagenversion)
 endif
@@ -73,7 +74,15 @@ endif
 .PHONY: setup
 setup: \
 	$(addprefix $(PROJECT)/Resources/,$(MUTAGEN_RESOURCES)) \
+	$(ACCOUNT_TRANSPORT) \
 	$(XCPROJECT)
+
+$(ACCOUNT_TRANSPORT): $(wildcard $(PROJECT)/AccountTransport/*.go) $(PROJECT)/AccountTransport/go.mod $(PROJECT)/AccountTransport/go.sum
+	cd $(PROJECT)/AccountTransport && \
+		CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags='-s -w' -mod=readonly -o ../Resources/coder-account-transport-arm64 . && \
+		CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags='-s -w' -mod=readonly -o ../Resources/coder-account-transport-amd64 .
+	lipo -create $(ACCOUNT_TRANSPORT)-arm64 $(ACCOUNT_TRANSPORT)-amd64 -output $(ACCOUNT_TRANSPORT)
+	rm -f $(ACCOUNT_TRANSPORT)-arm64 $(ACCOUNT_TRANSPORT)-amd64
 
 # Mutagen resources
 $(addprefix $(PROJECT)/Resources/,$(MUTAGEN_RESOURCES)): $(PROJECT)/Resources/.mutagenversion
@@ -81,7 +90,7 @@ $(addprefix $(PROJECT)/Resources/,$(MUTAGEN_RESOURCES)): $(PROJECT)/Resources/.m
 	echo "$(MUTAGEN_SHA256_$(notdir $@))  $@" | shasum -a 256 -c - || { rm -f "$@"; exit 1; }
 	chmod +x "$@"
 
-$(XCPROJECT): $(PROJECT)/project.yml $(PACKAGE_RESOLVED)
+$(XCPROJECT): $(PROJECT)/project.yml $(PACKAGE_RESOLVED) $(ACCOUNT_TRANSPORT)
 	cd $(PROJECT); \
 		SWIFT_VERSION=$(SWIFT_VERSION) \
 		PTP_SUFFIX=${PTP_SUFFIX} \

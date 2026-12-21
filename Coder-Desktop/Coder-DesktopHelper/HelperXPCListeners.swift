@@ -33,7 +33,7 @@ class HelperNEXPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
             conns.removeAll { $0 == newConnection }
             logger.debug("connection interrupted")
         }
-        newConnection.setCodeSigningRequirement(helperNEPeerRequirement)
+        newConnection.setCodeSigningRequirement(Validator.xpcPeerRequirement)
         newConnection.resume()
         conns.append(newConnection)
         return true
@@ -86,16 +86,9 @@ extension HelperNEXPCServer: HelperNEXPCInterface {
         reply: @escaping (Error?) -> Void
     ) {
         logger.info("startDaemon called")
+        tunFile = tun
         let reply = CallbackWrapper(reply)
         Task { @MainActor in
-            guard headlessSession == nil, globalManager == nil, !networkExtensionStarting else {
-                reply(makeNSError(suffix: "Manager", desc: "A Coder connection is already running."))
-                return
-            }
-            networkExtensionStarting = true
-            defer { networkExtensionStarting = false }
-            tunFile = tun
-            var candidate: Manager?
             do throws(ManagerError) {
                 let manager = try await Manager(
                     cfg: .init(
@@ -111,12 +104,9 @@ extension HelperNEXPCServer: HelperNEXPCInterface {
                         dangerousDisableSignatureValidation: dangerousDisableSignatureValidation
                     )
                 )
-                candidate = manager
                 try await manager.startVPN()
                 globalManager = manager
             } catch {
-                await candidate?.abort()
-                tunFile = nil
                 reply(makeNSError(suffix: "Manager", desc: error.description))
                 return
             }
@@ -128,7 +118,7 @@ extension HelperNEXPCServer: HelperNEXPCInterface {
         logger.info("stopDaemon called")
         let reply = CallbackWrapper(reply)
         Task { @MainActor in
-            guard headlessSession == nil, let manager = globalManager else {
+            guard let manager = globalManager else {
                 logger.error("stopDaemon called with nil Manager")
                 reply(makeNSError(suffix: "Manager", desc: "Missing Manager"))
                 return
@@ -136,14 +126,10 @@ extension HelperNEXPCServer: HelperNEXPCInterface {
             do throws(ManagerError) {
                 try await manager.stopVPN()
             } catch {
-                await manager.abort()
-                globalManager = nil
-                tunFile = nil
                 reply(makeNSError(suffix: "Manager", desc: error.description))
                 return
             }
             globalManager = nil
-            tunFile = nil
             reply(nil)
         }
     }
@@ -154,19 +140,6 @@ extension HelperNEXPCServer: HelperNEXPCInterface {
 class HelperAppXPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     private var logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "HelperAppXPCServer")
     private var conns: [NSXPCConnection] = []
-    private let connectionLock = NSLock()
-    private var headlessClients: Set<ObjectIdentifier> = []
-
-    private var nativeConnection: NSXPCConnection? {
-        connectionLock.withLock { conns.last { !headlessClients.contains(ObjectIdentifier($0)) } }
-    }
-
-    private func removeConnection(_ connection: NSXPCConnection) {
-        connectionLock.withLock {
-            conns.removeAll { $0 === connection }
-            _ = headlessClients.remove(ObjectIdentifier(connection))
-        }
-    }
 
     override init() {
         super.init()
@@ -179,31 +152,19 @@ class HelperAppXPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
         newConnection.remoteObjectInterface = NSXPCInterface(with: AppXPCInterface.self)
         newConnection.invalidationHandler = { [weak self] in
             guard let self else { return }
-            let callerID = ObjectIdentifier(newConnection)
-            removeConnection(newConnection)
+            conns.removeAll { $0 == newConnection }
             logger.debug("app connection invalidated")
-            Task { @MainActor in
-                if let session = headlessSession, session.ownerID == callerID { await session.stop() }
-            }
         }
-        newConnection.interruptionHandler = { [weak self] in
-            guard let self else { return }
-            let callerID = ObjectIdentifier(newConnection)
-            removeConnection(newConnection)
-            Task { @MainActor in
-                if let session = headlessSession, session.ownerID == callerID { await session.stop() }
-            }
-        }
-        newConnection.setCodeSigningRequirement(helperAppPeerRequirement)
-        connectionLock.withLock { conns.append(newConnection) }
+        newConnection.setCodeSigningRequirement(Validator.xpcPeerRequirement)
         newConnection.resume()
+        conns.append(newConnection)
         return true
     }
 
     func onPeerUpdate(update: Vpn_PeerUpdate) async throws {
         let bytes = try update.serializedData()
         return try await withCheckedThrowingContinuation { continuation in
-            guard let proxy = nativeConnection?.remoteObjectProxyWithErrorHandler({ err in
+            guard let proxy = conns.last?.remoteObjectProxyWithErrorHandler({ err in
                 self.logger.error("failed to connect to HelperAppXPC \(err.localizedDescription, privacy: .public)")
                 continuation.resume(throwing: err)
             }) as? AppXPCInterface else {
@@ -220,7 +181,7 @@ class HelperAppXPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
 
     func onProgress(stage: ProgressStage, downloadProgress: DownloadProgress?) async throws {
         try await withCheckedThrowingContinuation { continuation in
-            guard let proxy = nativeConnection?.remoteObjectProxyWithErrorHandler({ err in
+            guard let proxy = conns.last?.remoteObjectProxyWithErrorHandler({ err in
                 self.logger.error("failed to connect to HelperAppXPC \(err.localizedDescription, privacy: .public)")
                 continuation.resume(throwing: err)
             }) as? AppXPCInterface else {
@@ -240,18 +201,7 @@ extension HelperAppXPCServer: HelperAppXPCInterface {
     func getPeerState(with reply: @escaping (Data?) -> Void) {
         logger.info("getPeerState called")
         let reply = CallbackWrapper(reply)
-        let callerID = NSXPCConnection.current().map(ObjectIdentifier.init)
         Task { @MainActor in
-            if let session = headlessSession, session.ownerID != callerID {
-                reply(nil)
-                return
-            }
-            if headlessSession == nil, let callerID,
-               connectionLock.withLock({ headlessClients.contains(callerID) })
-            {
-                reply(nil)
-                return
-            }
             let data = try? await globalManager?.getPeerState().serializedData()
             reply(data)
         }
@@ -259,55 +209,5 @@ extension HelperAppXPCServer: HelperAppXPCInterface {
 
     func ping(reply: @escaping () -> Void) {
         reply()
-    }
-
-    func startHeadless(sessionID: String, accessURL: URL, token: String, headers: Data?,
-                       reply: @escaping (Error?) -> Void)
-    {
-        let reply = CallbackWrapper(reply)
-        guard let caller = NSXPCConnection.current() else {
-            reply(makeNSError(suffix: "Headless", desc: "Missing authenticated application connection."))
-            return
-        }
-        let callerID = ObjectIdentifier(caller)
-        connectionLock.withLock { _ = headlessClients.insert(callerID) }
-        Task { @MainActor in
-            guard let caller = connectionLock.withLock({ conns.first { ObjectIdentifier($0) == callerID } }) else {
-                reply(makeNSError(suffix: "Headless", desc: "The application connection has closed."))
-                return
-            }
-            guard HeadlessSession.isAdministrator(caller.effectiveUserIdentifier) else {
-                reply(makeNSError(suffix: "Headless",
-                                  desc: "Headless connections require a macOS administrator account."))
-                return
-            }
-            guard headlessSession == nil, globalManager == nil, !networkExtensionStarting else {
-                reply(makeNSError(suffix: "Headless", desc: "A Coder connection is already running on this Mac."))
-                return
-            }
-            do {
-                let session = try HeadlessSession(owner: caller, sessionID: sessionID)
-                headlessSession = session
-                try await session.start(accessURL: accessURL, token: token, headers: headers)
-                reply(nil)
-            } catch {
-                reply(makeNSError(suffix: "Headless", desc: error.localizedDescription))
-            }
-        }
-    }
-
-    func stopHeadless(reply: @escaping (Error?) -> Void) {
-        let reply = CallbackWrapper(reply)
-        let callerID = NSXPCConnection.current().map(ObjectIdentifier.init)
-        Task { @MainActor in
-            if let session = headlessSession {
-                guard session.ownerID == callerID else {
-                    reply(makeNSError(suffix: "Headless", desc: "The Coder connection belongs to another app session."))
-                    return
-                }
-                await session.stop()
-            }
-            reply(nil)
-        }
     }
 }

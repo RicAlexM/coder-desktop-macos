@@ -1,6 +1,7 @@
 import CoderSDK
 import Foundation
 import SwiftUI
+import VPNLib
 
 struct FilePicker: View {
     @Environment(\.dismiss) var dismiss
@@ -14,9 +15,10 @@ struct FilePicker: View {
 
     init(
         host: String,
-        outputAbsPath: Binding<String>
+        outputAbsPath: Binding<String>,
+        useAccountConnection: Bool = false
     ) {
-        _model = StateObject(wrappedValue: FilePickerModel(host: host))
+        _model = StateObject(wrappedValue: FilePickerModel(host: host, useAccountConnection: useAccountConnection))
         _outputAbsPath = outputAbsPath
     }
 
@@ -86,8 +88,19 @@ class FilePickerModel: ObservableObject {
     /// as we were having performance issues with a struct (unless it was a binding).
     let client: AgentClient
 
-    init(host: String) {
-        client = AgentClient(agentHost: host)
+    init(host: String, useAccountConnection: Bool) {
+        guard useAccountConnection else {
+            client = AgentClient(agentHost: host)
+            return
+        }
+        client = AgentClient(agentHost: host) { request throws(SDKError) in
+            do {
+                let data = try await AccountTransport.listDirectory(host: host, body: JSONEncoder().encode(request))
+                return try JSONDecoder().decode(LSResponse.self, from: data)
+            } catch {
+                throw .network(error)
+            }
+        }
     }
 
     func loadRoot() {

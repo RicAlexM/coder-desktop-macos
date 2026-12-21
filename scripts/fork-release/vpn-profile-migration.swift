@@ -9,32 +9,21 @@ struct VPNService {
     let provider: String?
     let name: String
     let disconnected: Bool
+
+    var isCoder: Bool {
+        provider == Self.upstreamProvider || provider == Self.forkProvider
+    }
 }
 
 struct VPNMigrationPlan {
     let remove: [String]
-    let rename: String?
 
     static func make(services: [VPNService]) throws -> Self {
-        let upstream = services.filter { $0.provider == VPNService.upstreamProvider }
-        guard upstream.allSatisfy(\.disconnected) else {
-            throw VPNMigrationError("The original Coder VPN is still connected.")
+        let coder = services.filter(\.isCoder)
+        guard coder.allSatisfy(\.disconnected) else {
+            throw VPNMigrationError("A previous Coder VPN is still connected.")
         }
-
-        let retained = services.filter { $0.provider != VPNService.upstreamProvider }
-        let fork = retained.filter { $0.provider == VPNService.forkProvider }
-        var rename: String?
-        // Only correct the macOS-generated numeric suffix on our own profile,
-        // and preserve a name already held by any unrelated service.
-        let nameAvailable = !retained.contains { $0.name == "Coder" }
-        let numberedProfile = fork.first { $0.name.range(of: #"^Coder [0-9]+$"#, options: .regularExpression) != nil }
-        if fork.count == 1, nameAvailable, let service = numberedProfile {
-            guard service.disconnected else {
-                throw VPNMigrationError("The replacement Coder VPN is still connected.")
-            }
-            rename = service.id
-        }
-        return Self(remove: upstream.map(\.id), rename: rename)
+        return Self(remove: coder.map(\.id))
     }
 }
 
@@ -64,9 +53,17 @@ struct VPNMigrationError: LocalizedError {
         }
 
         static func migrate() throws {
-            guard let preferences = SCPreferencesCreate(nil, "Coder Desktop VPN migration" as CFString, nil),
-                  SCPreferencesLock(preferences, true)
-            else {
+            guard let preferences = SCPreferencesCreate(nil, "Coder Desktop VPN migration" as CFString, nil) else {
+                throw VPNMigrationError("Could not load network preferences.")
+            }
+            // The installer retires the two exact Coder VPN providers. A fresh macOS VPN
+            // profile can be created by choosing that mode in the updated application.
+            if let services = SCNetworkServiceCopyAll(preferences) as? [SCNetworkService] {
+                for service in services.compactMap(record) where service.isCoder && !service.disconnected {
+                    try disconnect(service.id)
+                }
+            }
+            guard SCPreferencesLock(preferences, true) else {
                 throw VPNMigrationError("Could not lock network preferences.")
             }
             defer { SCPreferencesUnlock(preferences) }
@@ -76,16 +73,13 @@ struct VPNMigrationError: LocalizedError {
                 throw VPNMigrationError("Could not load network services.")
             }
             let plan = try VPNMigrationPlan.make(services: services.compactMap(record))
-            guard !plan.remove.isEmpty || plan.rename != nil else { return }
+            guard !plan.remove.isEmpty else { return }
             try apply(plan, to: preferences)
             guard SCPreferencesCommitChanges(preferences), SCPreferencesApplyChanges(preferences) else {
                 throw VPNMigrationError("Could not apply Coder VPN service changes.")
             }
             try verify(plan, in: preferences)
-            print("Coder VPN migration: removed \(plan.remove.count) upstream service(s).")
-            if plan.rename != nil {
-                print("Coder VPN migration: renamed replacement to Coder.")
-            }
+            print("Coder VPN migration: removed \(plan.remove.count) previous Coder service(s).")
         }
 
         static func record(_ service: SCNetworkService) -> VPNService? {
@@ -103,39 +97,38 @@ struct VPNMigrationError: LocalizedError {
             return SCNetworkConnectionGetStatus(connection) == .disconnected
         }
 
+        static func disconnect(_ id: String) throws {
+            guard let connection = SCNetworkConnectionCreateWithServiceID(nil, id as CFString, nil, nil),
+                  SCNetworkConnectionStop(connection, true)
+            else {
+                throw VPNMigrationError("Could not stop the previous Coder VPN.")
+            }
+            for _ in 0 ..< 40 {
+                if isDisconnected(id) {
+                    return
+                }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            throw VPNMigrationError("The previous Coder VPN did not disconnect.")
+        }
+
         static func apply(_ plan: VPNMigrationPlan, to preferences: SCPreferences) throws {
             for id in plan.remove {
                 guard let service = SCNetworkServiceCopy(preferences, id as CFString),
-                      vpnProvider(service) == VPNService.upstreamProvider, isDisconnected(id),
+                      let record = record(service), record.isCoder, isDisconnected(id),
                       SCNetworkServiceRemove(service)
                 else {
-                    throw VPNMigrationError("Could not remove the original Coder VPN.")
-                }
-            }
-            if let id = plan.rename {
-                guard let service = SCNetworkServiceCopy(preferences, id as CFString),
-                      vpnProvider(service) == VPNService.forkProvider, isDisconnected(id),
-                      SCNetworkServiceSetName(service, "Coder" as CFString)
-                else {
-                    throw VPNMigrationError("Could not rename the replacement Coder VPN.")
+                    throw VPNMigrationError("Could not remove the previous Coder VPN.")
                 }
             }
         }
 
-        static func verify(_ plan: VPNMigrationPlan, in preferences: SCPreferences) throws {
+        static func verify(_: VPNMigrationPlan, in preferences: SCPreferences) throws {
             SCPreferencesSynchronize(preferences)
             guard let updated = SCNetworkServiceCopyAll(preferences) as? [SCNetworkService],
-                  !updated.contains(where: { vpnProvider($0) == VPNService.upstreamProvider })
+                  !updated.compactMap(record).contains(where: \.isCoder)
             else {
-                throw VPNMigrationError("macOS did not confirm removal of the original Coder VPN.")
-            }
-            if let id = plan.rename {
-                guard let service = SCNetworkServiceCopy(preferences, id as CFString),
-                      vpnProvider(service) == VPNService.forkProvider,
-                      SCNetworkServiceGetName(service) as String? == "Coder"
-                else {
-                    throw VPNMigrationError("macOS did not confirm the replacement Coder VPN name.")
-                }
+                throw VPNMigrationError("macOS did not confirm removal of the previous Coder VPNs.")
             }
         }
 
