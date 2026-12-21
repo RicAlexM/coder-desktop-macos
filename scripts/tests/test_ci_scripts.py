@@ -55,6 +55,7 @@ class InstallerShutdownTests(TemporaryTest):
 set -euo pipefail
 source "$1"
 sleep() {{ :; }}
+coder_client_pids() {{ return 0; }}
 {functions}
 wait_for_coder_shutdown
 """
@@ -82,6 +83,31 @@ coder_daemon_is_owned() { return 0; }
 signal_coder_daemon() { touch stopped; }
 """, False)
         self.assertIn("still running", result.stderr)
+        self.assertFalse((self.root / "stopped").exists())
+
+    def test_requests_normal_quit_in_every_login_before_installing(self):
+        self.run_shutdown("""
+coder_client_pids() {
+    for pid in 42 43; do
+        if [[ ! -f "quit-$pid" ]]; then printf '%s\n' "$pid"; fi
+    done
+    return 0
+}
+request_coder_client_quit() { touch "quit-$1"; }
+coder_daemon_pids() { return 0; }
+""", True)
+        self.assertTrue((self.root / "quit-42").exists())
+        self.assertTrue((self.root / "quit-43").exists())
+
+    def test_stuck_client_blocks_install_even_after_normal_quit_request(self):
+        result = self.run_shutdown("""
+coder_client_pids() { printf '42\n'; }
+request_coder_client_quit() { touch "quit-$1"; }
+coder_daemon_pids() { printf '99\n'; }
+signal_coder_daemon() { touch stopped; }
+""", False)
+        self.assertIn("still running", result.stderr)
+        self.assertTrue((self.root / "quit-42").exists())
         self.assertFalse((self.root / "stopped").exists())
 
     def test_unverified_or_stuck_daemon_does_not_allow_install(self):

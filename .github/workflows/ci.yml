@@ -131,6 +131,11 @@ jobs:
         timeout-minutes: 3
         run: bash scripts/tests/headless-network-smoke.sh "$RUNNER_TEMP/test-deriveddata/Build/Products/Debug" "$RUNNER_TEMP/swift-packages"
 
+      - name: Verify installer normal quit in the user's login session
+        if: ${{ !cancelled() && steps.native-build.conclusion == 'success' && github.repository == 'RicAlexM/coder-desktop-macos' && github.event_name != 'pull_request' }}
+        timeout-minutes: 3
+        run: bash scripts/tests/installer-quit-smoke.sh
+
       # The tests need all first-party products, so prepare the reusable dependency cache after execution.
       - name: Remove app and test products before caching
         if: ${{ !cancelled() && github.repository == 'RicAlexM/coder-desktop-macos' && github.event_name != 'pull_request' && steps.native-build.conclusion == 'success' && steps.native-cache.outputs.cache-hit != 'true' }}

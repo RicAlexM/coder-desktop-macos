@@ -180,7 +180,7 @@ components[0].update(BundleIsRelocatable=False, BundleHasStrictIdentifier=False,
 file.write_bytes(plistlib.dumps(components))
 PY
 mkdir "$temp_dir/installer-scripts"
-cp scripts/fork-release/{preinstall,postinstall,wait-for-coder-shutdown.sh} "$temp_dir/installer-scripts/"
+cp scripts/fork-release/{preinstall,postinstall,wait-for-coder-shutdown.sh,quit-coder-client.js} "$temp_dir/installer-scripts/"
 # Build and exercise the installer migration using the public SystemConfiguration API.
 migration_source=scripts/fork-release/vpn-profile-migration.swift
 swiftc -parse-as-library -D VPN_MIGRATION_TESTS "$migration_source" \

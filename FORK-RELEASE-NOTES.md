@@ -10,6 +10,8 @@
 
 ## Fixes
 
+- Request a normal Coder Desktop quit in logged-in macOS sessions before
+  replacing the app during an upgrade, including background remote sessions.
 - Show VPN configuration progress and keep the application in the foreground
   while macOS requests authorization for the standard system VPN.
 - Clarify the option that allows removing excluded local copies whose content
