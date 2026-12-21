@@ -4,6 +4,8 @@ import os
 import VPNLib
 
 var globalManager: Manager?
+var headlessSession: HeadlessSession?
+var networkExtensionStarting = false
 
 let NEXPCServerDelegate = HelperNEXPCServer()
 let NEXPCServer = NSXPCListener(machServiceName: helperNEMachServiceName)

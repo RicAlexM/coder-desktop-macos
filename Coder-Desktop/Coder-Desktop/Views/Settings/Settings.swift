@@ -5,7 +5,7 @@ struct SettingsView<VPN: VPNService>: View {
 
     var body: some View {
         TabView(selection: $selection) {
-            GeneralTab()
+            GeneralTab<VPN>()
                 .tabItem {
                     Label("General", systemImage: "gearshape")
                 }.tag(SettingsTab.general)

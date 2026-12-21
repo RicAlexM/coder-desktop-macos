@@ -13,6 +13,20 @@ management for code-sharing workspaces.
 
 ## What this fork adds
 
+### Headless Coder Connect
+
+- **Settings → General → Connection mode** defaults to Automatic. A background
+  macOS login, such as a separate Jump Desktop session, uses the installed
+  Coder helper and the official signed Coder tunnel engine. You can also select
+  Headless explicitly for a remote Mac, or macOS VPN for the standard provider.
+- Headless connections require a macOS administrator account, use the same
+  Coder sign-in and menu-bar controls, and support workspace DNS and File Sync.
+  The connection is shared by local accounts on the Mac, and only one Coder
+  connection can run at a time. Closing the owning app disconnects it.
+- Headless mode avoids the first-time NetworkExtension VPN profile authorization
+  that macOS presents in the active console session. The signed installer still
+  requires its usual administrator approval.
+
 ### Workspace controls
 
 - Select **Start Workspace** below a stopped workspace in the menu bar.

@@ -4,6 +4,14 @@ import Testing
 
 struct VPNProfileMigrationTests {
     @Test
+    func connectionBackendSelection() {
+        #expect(!CoderConnectionMode.automatic.usesHeadless(backgroundSession: false))
+        #expect(CoderConnectionMode.automatic.usesHeadless(backgroundSession: true))
+        #expect(CoderConnectionMode.headless.usesHeadless(backgroundSession: false))
+        #expect(!CoderConnectionMode.systemVPN.usesHeadless(backgroundSession: true))
+    }
+
+    @Test
     func refreshesOnlyAnUnmarkedOrOlderReleaseProfile() {
         let requested = NETunnelProviderProtocol()
         requested.providerConfiguration = ["token": "test-token", "other-setting": true]

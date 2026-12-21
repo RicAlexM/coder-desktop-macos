@@ -6,6 +6,8 @@ import VPNProto
 // These must be kept in sync with `com.coder.Coder-Desktop.Helper.plist`
 public let helperAppMachServiceName = "4399GN35BJ.com.coder.Coder-Desktop.HelperApp"
 public let helperNEMachServiceName = "4399GN35BJ.com.coder.Coder-Desktop.HelperNE"
+public let helperAppPeerRequirement = Validator.xpcPeerRequirement + " and identifier \"com.coder.Coder-Desktop\""
+public let helperNEPeerRequirement = Validator.xpcPeerRequirement + " and identifier \"com.coder.Coder-Desktop.VPN\""
 
 /// This is the XPC interface the Network Extension exposes to the Helper.
 @preconcurrency
@@ -21,6 +23,7 @@ public let helperNEMachServiceName = "4399GN35BJ.com.coder.Coder-Desktop.HelperN
     // diff is a serialized `Vpn_PeerUpdate`
     func onPeerUpdate(_ diff: Data, reply: @escaping () -> Void)
     func onProgress(stage: ProgressStage, downloadProgress: DownloadProgress?, reply: @escaping () -> Void)
+    func onHeadlessDisconnected(sessionID: String, error: String?, reply: @escaping () -> Void)
 }
 
 /// This is the XPC interface the Helper exposes to the Network Extension.
@@ -45,6 +48,14 @@ public let helperNEMachServiceName = "4399GN35BJ.com.coder.Coder-Desktop.HelperN
     func ping(reply: @escaping () -> Void)
     /// Data is a serialized `Vpn_PeerUpdate`
     func getPeerState(with reply: @escaping (Data?) -> Void)
+    func startHeadless(
+        sessionID: String,
+        accessURL: URL,
+        token: String,
+        headers: Data?,
+        reply: @escaping (Error?) -> Void
+    )
+    func stopHeadless(reply: @escaping (Error?) -> Void)
 }
 
 @objc public enum ProgressStage: Int, Sendable {

@@ -41,6 +41,11 @@ struct VPNMenu<VPN: VPNService, FS: FileSyncDaemon>: View {
                     }.toggleStyle(.switch)
                         .disabled(vpnDisabled)
                 }
+                if vpn.usesHeadlessConnection {
+                    Text("Headless connection · Shared with local users")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Divider()
                 Text("Workspaces")
                     .font(.headline)

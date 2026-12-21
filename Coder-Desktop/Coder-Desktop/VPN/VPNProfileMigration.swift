@@ -37,7 +37,7 @@ enum VPNProfileMigration {
 
     static var awaitingConsoleSession: Bool {
         var consoleUserID: uid_t = 0
-        guard SCDynamicStoreCopyConsoleUser(nil, &consoleUserID, nil) != nil else { return false }
+        guard SCDynamicStoreCopyConsoleUser(nil, &consoleUserID, nil) != nil else { return true }
         return consoleUserID != getuid()
     }
 }

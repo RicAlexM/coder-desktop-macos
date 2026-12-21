@@ -32,8 +32,16 @@ public actor TunnelDaemon {
         let rfd = tunnelReadPipe.fileHandleForReading.fileDescriptor
         let wfd = tunnelWritePipe.fileHandleForWriting.fileDescriptor
 
-        // Not necessary, but can't hurt.
-        do {
+        // The daemon must not inherit the manager's ends of the pipes. Otherwise
+        // a helper crash would leave the daemon holding its own writer open.
+        do throws(POSIXError) {
+            let parentFDs = [tunnelReadPipe.fileHandleForWriting.fileDescriptor,
+                             tunnelWritePipe.fileHandleForReading.fileDescriptor]
+            for fd in parentFDs {
+                guard fcntl(fd, F_SETFD, FD_CLOEXEC) != -1 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
             try unsetCloseOnExec(fd: rfd)
             try unsetCloseOnExec(fd: wfd)
         } catch {
@@ -53,6 +61,10 @@ public actor TunnelDaemon {
                    "--rpc-read-fd", String(rfd),
                    "--rpc-write-fd", String(wfd)]
         )
+        // Only the child uses these two handles. Closing our copies permits EOF
+        // to propagate to the manager if the daemon exits unexpectedly.
+        try? tunnelReadPipe.fileHandleForReading.close()
+        try? tunnelWritePipe.fileHandleForWriting.close()
         pid = childPID
         state = .running
 
@@ -78,6 +90,7 @@ public actor TunnelDaemon {
         monitorTask = nil
 
         if let pid {
+            self.pid = nil
             if kill(pid, SIGTERM) != 0, errno != ESRCH {
                 throw .close(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EINTR))
             } else {
@@ -98,6 +111,7 @@ public actor TunnelDaemon {
     }
 
     private func onTermination(_ termination: Termination) async {
+        pid = nil
         switch state {
         case .stopped:
             return

@@ -1,6 +1,5 @@
 import NetworkExtension
 import os
-import Security
 
 enum NetworkExtensionState: Equatable {
     case unconfigured
@@ -55,9 +54,7 @@ extension CoderVPNService {
         let tm: NETunnelProviderManager
         let isNewProfile: Bool
         var awaitingAuthorization = false
-        var networkAuthorization: AuthorizationRef?
         defer {
-            if let networkAuthorization { AuthorizationFree(networkAuthorization, .destroyRights) }
             if awaitingAuthorization { AppActivationPolicy.endVPNAuthorization() }
         }
         do {
@@ -71,16 +68,8 @@ extension CoderVPNService {
             AppActivationPolicy.beginVPNAuthorization()
             awaitingAuthorization = true
             if VPNProfileMigration.awaitingConsoleSession {
-                // Ask NetworkExtension to obtain network authorization in this login session.
-                // macOS still decides whether additional VPN consent is required.
-                let result = AuthorizationCreate(nil, nil, [.interactionAllowed, .extendRights], &networkAuthorization)
-                guard result == errAuthorizationSuccess, let networkAuthorization else {
-                    logger.error("could not create a VPN authorization reference: \(result)")
-                    neState = .awaitingConsoleSession
-                    return
-                }
-                tm.setAuthorization(networkAuthorization)
-                logger.info("provided a VPN authorization reference for the background login session")
+                neState = .awaitingConsoleSession
+                return
             }
         }
 

@@ -2,15 +2,16 @@
 
 ## New features
 
+- Add a Headless Coder Connect mode using the existing privileged helper and
+  signed Coder tunnel engine. Automatic mode selects it for background macOS
+  login sessions, with an explicit connection-mode setting for remote Macs.
 - Start stopped workspaces directly from the menu bar and see the current
   workspace startup status while Coder provisions the workspace.
 
 ## Fixes
 
 - Show VPN configuration progress and keep the application in the foreground
-  while macOS requests authorization. Provide a macOS authorization reference
-  during first-time setup in a background login session, with automatic retry
-  on console activation if authorization is unavailable.
+  while macOS requests authorization for the standard system VPN.
 - Clarify the option that allows removing excluded local copies whose content
   differs from the workspace copy.
 - Apply reviewed exclusions to paths with existing Mutagen transition errors,

@@ -105,7 +105,7 @@ public actor Speaker<SendMsg: RPCMessage & Message, RecvMsg: RPCMessage & Messag
     public func unaryRPC(_ req: SendMsg) async throws -> RecvMsg {
         try await withCheckedThrowingContinuation { continuation in
             Task { [sender, secretary, logger] in
-                let msgID = await secretary.record(continuation: continuation)
+                guard let msgID = await secretary.record(continuation: continuation) else { return }
                 var req = req
                 req.rpc = Vpn_RPC()
                 req.rpc.msgID = msgID
@@ -114,8 +114,7 @@ public actor Speaker<SendMsg: RPCMessage & Message, RecvMsg: RPCMessage & Messag
                     try await sender.send(req)
                 } catch {
                     logger.warning("failed to send RPC with msgID: \(msgID): \(error)")
-                    await secretary.erase(id: req.rpc.msgID)
-                    continuation.resume(throwing: error)
+                    await secretary.fail(id: req.rpc.msgID, error: error)
                 }
                 logger.debug("sent RPC with msgID: \(msgID)")
             }
@@ -136,6 +135,10 @@ public actor Speaker<SendMsg: RPCMessage & Message, RecvMsg: RPCMessage & Messag
         } catch {
             logger.error("failed to close read file handle: \(error)")
         }
+    }
+
+    public func shutdownRPCs() async {
+        await secretary.shutdown()
     }
 
     public enum IncomingMessage: Sendable {
@@ -354,19 +357,25 @@ enum RPCError: Error {
 actor RPCSecretary<RecvMsg: RPCMessage & Sendable> {
     private var continuations: [UInt64: CheckedContinuation<RecvMsg, any Error>] = [:]
     private var nextMsgID: UInt64 = 1
+    private var isShutdown = false
 
-    func record(continuation: CheckedContinuation<RecvMsg, any Error>) -> UInt64 {
+    func record(continuation: CheckedContinuation<RecvMsg, any Error>) -> UInt64? {
+        guard !isShutdown else {
+            continuation.resume(throwing: RPCError.shutdown)
+            return nil
+        }
         let id = nextMsgID
         nextMsgID += 1
         continuations[id] = continuation
         return id
     }
 
-    func erase(id: UInt64) {
-        continuations[id] = nil
+    func fail(id: UInt64, error: any Error) {
+        continuations.removeValue(forKey: id)?.resume(throwing: error)
     }
 
     func shutdown() {
+        isShutdown = true
         for cont in continuations.values {
             cont.resume(throwing: RPCError.shutdown)
         }

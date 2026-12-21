@@ -156,7 +156,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let vpn, let state else { return }
             vpn.restoreNetworkExtensionConfiguration(proto: state.tunnelProviderProtocol())
         }
-        vpn.installSystemExtension()
+        if vpn.usesHeadlessConnection {
+            vpn.onHeadlessStateChanged = { [weak self] state in self?.menuBar?.updateHeadlessState(state) }
+            vpn.configureTunnelProviderProtocol(proto: state.tunnelProviderProtocol())
+        } else {
+            vpn.installSystemExtension()
+        }
     }
 
     deinit {
@@ -173,9 +178,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// This function MUST eventually call `NSApp.reply(toApplicationShouldTerminate: true)`
     /// or return `.terminateNow`
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        let shouldStopVPN = state.stopVPNOnQuit || vpn.usesHeadlessConnection
         Task {
             async let vpnTask: Void = {
-                if await self.state.stopVPNOnQuit {
+                if shouldStopVPN {
                     await self.vpn.stop()
                 }
             }()
@@ -258,7 +264,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
 extension AppDelegate {
     @objc private func vpnDidUpdate(_ notification: Notification) {
-        guard let connection = notification.object as? NETunnelProviderSession,
+        guard !vpn.usesHeadlessConnection,
+              let connection = notification.object as? NETunnelProviderSession,
               let proto = connection.manager.protocolConfiguration as? NETunnelProviderProtocol,
               proto.providerBundleIdentifier == extensionBundle.bundleIdentifier,
               VPNProfileMigration.acceptsNotifications(proto, released: VPNProfileMigration.isReleaseBuild)

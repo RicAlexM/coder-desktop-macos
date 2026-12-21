@@ -33,6 +33,19 @@ class MenuBarController {
         }
     }
 
+    func updateHeadlessState(_ state: VPNServiceState) {
+        switch state {
+        case .connecting, .disconnecting:
+            startAnimation()
+        case .connected:
+            stopAnimation()
+            menuBarExtra.setOpacity(onOpacity)
+        default:
+            stopAnimation()
+            menuBarExtra.setOpacity(offOpacity)
+        }
+    }
+
     func startAnimation() {
         if animationTask != nil { return }
         animationTask = Task {

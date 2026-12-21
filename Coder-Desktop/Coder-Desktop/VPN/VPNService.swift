@@ -13,6 +13,32 @@ protocol VPNService: ObservableObject {
     func stop() async
     func configureTunnelProviderProtocol(proto: NETunnelProviderProtocol?)
     var startWhenReady: Bool { get set }
+    var usesHeadlessConnection: Bool { get }
+}
+
+extension VPNService {
+    var usesHeadlessConnection: Bool { false }
+}
+
+enum CoderConnectionMode: String, CaseIterable, Identifiable {
+    case automatic
+    case systemVPN
+    case headless
+
+    static let preferenceKey = "CoderConnectionMode"
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .systemVPN: "macOS VPN"
+        case .headless: "Headless"
+        }
+    }
+
+    func usesHeadless(backgroundSession: Bool) -> Bool {
+        self == .headless || (self == .automatic && backgroundSession)
+    }
 }
 
 enum VPNServiceState: Equatable {
@@ -57,9 +83,14 @@ enum VPNServiceError: Error, Equatable {
 final class CoderVPNService: NSObject, VPNService {
     var logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "vpn")
     lazy var xpc: HelperXPCClient = .init(vpn: self)
+    let usesHeadlessConnection: Bool
+    private var headlessConfiguration: NETunnelProviderProtocol?
+    private var headlessGeneration = UUID()
+    var onHeadlessStateChanged: ((VPNServiceState) -> Void)?
 
     @Published private(set) var tunnelState: VPNServiceState = .disabled {
         didSet {
+            if usesHeadlessConnection { onHeadlessStateChanged?(tunnelState) }
             if tunnelState == .connecting {
                 progress = .init(stage: .initial, downloadProgress: nil)
             }
@@ -88,6 +119,14 @@ final class CoderVPNService: NSObject, VPNService {
     }
 
     var state: VPNServiceState {
+        if usesHeadlessConnection {
+            if configurationInProgress { return .configuring }
+            if startWhenReady, headlessConfiguration != nil, tunnelState.canBeStarted {
+                startWhenReady = false
+                Task { await start() }
+            }
+            return tunnelState
+        }
         guard sysExtnState == .installed else {
             return .failed(.systemExtensionError(sysExtnState))
         }
@@ -122,6 +161,10 @@ final class CoderVPNService: NSObject, VPNService {
     var serverAddress: String?
 
     override init() {
+        let mode = CoderConnectionMode(rawValue: UserDefaults.standard.string(
+            forKey: CoderConnectionMode.preferenceKey
+        ) ?? "") ?? .automatic
+        usesHeadlessConnection = mode.usesHeadless(backgroundSession: VPNProfileMigration.awaitingConsoleSession)
         super.init()
     }
 
@@ -138,11 +181,19 @@ final class CoderVPNService: NSObject, VPNService {
         }
 
         menuState.clear()
+        if usesHeadlessConnection {
+            await startHeadless()
+            return
+        }
         await startTunnel()
         logger.debug("network extension enabled")
     }
 
     func stop() async {
+        if usesHeadlessConnection {
+            await stopHeadless()
+            return
+        }
         guard tunnelState == .connected else { return }
         await stopTunnel()
         logger.info("network extension stopped")
@@ -165,6 +216,21 @@ final class CoderVPNService: NSObject, VPNService {
     }
 
     func configureTunnelProviderProtocol(proto: NETunnelProviderProtocol?) {
+        if usesHeadlessConnection {
+            let previous = headlessConfiguration
+            headlessConfiguration = proto
+            serverAddress = proto?.serverAddress
+            if proto == nil { startWhenReady = false }
+            if previous != nil, proto.map({ VPNProfileMigration.canReuse(saved: previous, requested: $0) }) != true {
+                enqueueConfiguration { await self.stopHeadless() }
+            }
+            if startWhenReady, proto != nil, tunnelState.canBeStarted {
+                startWhenReady = false
+                Task { await start() }
+            }
+            objectWillChange.send()
+            return
+        }
         // Startup restoration will use the latest saved sign-in once activation completes.
         guard proto == nil || sysExtnState == .installed else { return }
         enqueueConfiguration { [self] in
@@ -186,7 +252,54 @@ final class CoderVPNService: NSObject, VPNService {
         }
     }
 
+    private func startHeadless() async {
+        guard let proto = headlessConfiguration,
+              let address = proto.serverAddress, let url = URL(string: address),
+              let token = proto.providerConfiguration?["token"] as? String
+        else {
+            tunnelState = .failed(.internalError("Sign in to configure Coder Connect."))
+            return
+        }
+        let generation = UUID()
+        headlessGeneration = generation
+        tunnelState = .connecting
+        do {
+            try await xpc.startHeadless(sessionID: generation.uuidString, accessURL: url, token: token,
+                                        headers: proto.providerConfiguration?["literalHeaders"] as? Data)
+            guard headlessGeneration == generation, tunnelState == .connecting else { return }
+            tunnelState = .connected
+            onStart?()
+            try? await xpc.getPeerState()
+        } catch {
+            guard headlessGeneration == generation, tunnelState == .connecting else { return }
+            tunnelState = .failed(.internalError(error.localizedDescription))
+        }
+    }
+
+    private func stopHeadless() async {
+        guard tunnelState == .connected || tunnelState == .connecting else { return }
+        headlessGeneration = UUID()
+        tunnelState = .disconnecting
+        do {
+            try await xpc.stopHeadless()
+            tunnelState = .disabled
+        } catch {
+            tunnelState = .failed(.internalError(error.localizedDescription))
+        }
+        menuState.clear()
+    }
+
+    func headlessConnectionLost(sessionID: String? = nil, message: String? = nil) {
+        let active = tunnelState == .connected || tunnelState == .connecting
+        let current = sessionID == nil || sessionID == headlessGeneration.uuidString
+        guard usesHeadlessConnection, active, current else { return }
+        headlessGeneration = UUID()
+        menuState.clear()
+        tunnelState = .failed(.internalError(message ?? "The headless connection ended. Reconnect to continue."))
+    }
+
     func onExtensionPeerUpdate(_ diff: Data) {
+        if usesHeadlessConnection, tunnelState != .connecting, tunnelState != .connected { return }
         logger.info("network extension peer update")
         do {
             let msg = try Vpn_PeerUpdate(serializedBytes: diff)
