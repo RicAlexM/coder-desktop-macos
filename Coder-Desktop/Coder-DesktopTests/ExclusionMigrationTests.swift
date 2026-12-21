@@ -211,7 +211,7 @@ extension FileSyncDaemonTests {
         // The deliberately unwritable endpoint can start a new scan between
         // our observation above and the migration's own fresh session snapshot.
         // Retry only that transient state and assert the specific consent error.
-        func stageWhenWatching(allowUnlisted: Bool) async throws {
+        func stageWhenWatching(allowUnlisted: Bool) async -> String? {
             let deadline = ContinuousClock.now.advanced(by: .seconds(10))
             while true {
                 do {
@@ -219,23 +219,21 @@ extension FileSyncDaemonTests {
                         id: original.id, expectedPatterns: [], patterns: rules,
                         syncsVCSMetadata: false, allowUnlistedProblems: allowUnlisted
                     )
-                    return
-                } catch let DaemonError.sessionUpdateFailure(message)
-                    where message == "Wait for scanning to finish and resolve any conflicts before applying rules." &&
-                    ContinuousClock.now < deadline
-                {
-                    try await Task.sleep(for: .milliseconds(50))
+                    return nil
+                } catch {
+                    let message = error.localizedDescription
+                    guard message == "Wait for scanning to finish and resolve any conflicts before applying rules.",
+                          ContinuousClock.now < deadline, !Task.isCancelled
+                    else { return message }
                 }
+                try? await Task.sleep(for: .milliseconds(50))
             }
         }
-        do {
-            try await stageWhenWatching(allowUnlisted: false)
-            Issue.record("Migration accepted unlisted problems without confirmation.")
-        } catch let DaemonError.sessionUpdateFailure(message) {
-            #expect(message.contains("additional unlisted sync problems"))
-        }
+        let rejected = await stageWhenWatching(allowUnlisted: false)
+        #expect(rejected?.contains("additional unlisted sync problems") == true)
         #expect(daemon.sessionState.first?.id == original.id)
-        try await stageWhenWatching(allowUnlisted: true)
+        let migrationError = await stageWhenWatching(allowUnlisted: true)
+        try #require(migrationError == nil)
         let replacement = try #require(daemon.sessionState.first)
         #expect(replacement.id != original.id)
         #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
