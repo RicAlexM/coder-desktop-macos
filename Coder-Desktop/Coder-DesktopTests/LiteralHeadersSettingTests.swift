@@ -21,6 +21,7 @@ struct LiteralHeadersSettingTests {
     @Test
     func toggleDisabledWhenVPNEnabled() async throws {
         vpn.state = .connected
+        vpn.systemVPNState = .connected
 
         try await ViewHosting.host(view) {
             try await sut.inspection.inspect { view in
@@ -33,7 +34,8 @@ struct LiteralHeadersSettingTests {
 
     @Test
     func toggleEnabledWhenVPNDisabled() async throws {
-        vpn.state = .disabled
+        vpn.state = .connected
+        vpn.systemVPNState = .disabled
 
         try await ViewHosting.host(view) {
             try await sut.inspection.inspect { view in

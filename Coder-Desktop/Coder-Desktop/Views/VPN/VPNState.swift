@@ -9,70 +9,26 @@ struct VPNState<VPN: VPNService>: View {
     var body: some View {
         Group {
             switch (vpn.state, state.hasSession) {
-            case (.failed(.systemExtensionError(.needsUserApproval)), _):
-                ApprovalRequiredView(
-                    message: "Awaiting System Extension approval",
-                    action: openSystemExtensionSettings
-                )
             case (_, false):
                 Text("Sign in to use Coder Desktop")
                     .font(.body)
                     .foregroundColor(.secondary)
-            case (.configuring, _):
-                VStack(spacing: 8) {
+            case (.configuring, true), (.connecting, true), (.disabled, true):
+                HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    if vpn.usesAccountConnection {
-                        Text("Configuring your Coder connection…")
-                    } else {
-                        Text("Configuring Coder VPN…")
-                        Text("Approve the macOS VPN permission if prompted. Check the Mac’s other displays " +
-                            "if the prompt is missing.").font(.caption)
-                    }
+                    Text("Connecting to Coder…")
                 }
                 .foregroundStyle(.secondary)
                 .vpnStateMessage()
-            case (.failed(.networkExtensionError(.awaitingConsoleSession)), _):
+            case (.disconnecting, true):
+                ProgressView().controlSize(.small).padding()
+            case let (.failed(error), true):
                 VStack(spacing: 8) {
-                    Text("VPN approval is waiting for your active macOS login session.")
-                    Text("Switch to this account on the Mac’s main desktop. Coder will resume setup automatically.")
-                        .font(.caption)
-                    Button("Retry VPN configuration") { state.reconfigure() }
-                }
-                .foregroundStyle(.secondary)
-                .vpnStateMessage()
-            case (.failed(.networkExtensionError(.unconfigured)), _):
-                VStack {
-                    Text("The system VPN requires reconfiguration")
-                        .foregroundColor(.secondary)
+                    Text(error.description)
+                        .foregroundStyle(.red)
                         .vpnStateMessage()
-                    Button {
-                        state.reconfigure()
-                    } label: {
-                        Text("Reconfigure VPN")
-                    }
+                    Button("Retry") { Task { await vpn.start() } }
                 }
-            case (.disabled, _):
-                Text("Enable Coder Connect to see workspaces")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-            case (.connecting, _), (.disconnecting, _):
-                HStack {
-                    Spacer()
-                    VPNProgressView(state: vpn.state, progress: vpn.progress)
-                    Spacer()
-                }
-            case let (.failed(.networkExtensionError(.failed(message))), _):
-                VStack {
-                    Text(message)
-                        .foregroundColor(.red)
-                        .vpnStateMessage()
-                    Button("Retry VPN configuration") { state.reconfigure() }
-                }
-            case let (.failed(vpnErr), _):
-                Text("\(vpnErr.description)")
-                    .font(.headline)
-                    .foregroundColor(.red)
-                    .vpnStateMessage()
             case (.connected, true):
                 EmptyView()
             }

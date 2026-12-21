@@ -2,7 +2,6 @@ import NetworkExtension
 import os
 import SwiftUI
 import VPNLib
-import VPNProto
 
 @MainActor
 protocol VPNService: ObservableObject {
@@ -12,13 +11,13 @@ protocol VPNService: ObservableObject {
     func start() async
     func stop() async
     func configureTunnelProviderProtocol(proto: NETunnelProviderProtocol?)
-    var startWhenReady: Bool { get set }
-    var usesAccountConnection: Bool { get }
+    var systemVPNState: VPNServiceState { get }
+    func startSystemVPN() async
+    func stopSystemVPN() async
     var sshConfigurationError: String? { get }
 }
 
 extension VPNService {
-    var usesAccountConnection: Bool { false }
     var sshConfigurationError: String? { nil }
 }
 
@@ -64,23 +63,26 @@ enum VPNServiceError: Error, Equatable {
 final class CoderVPNService: NSObject, VPNService {
     var logger = Logger(subsystem: Bundle.main.bundleIdentifier!, category: "vpn")
     lazy var xpc: HelperXPCClient = .init(vpn: self)
-    let usesAccountConnection = CoderConnectMode.current == .account
     let accountTransport = AccountTransport()
     var catalogTask: Task<Void, Never>?
     var accountConfiguration: NETunnelProviderProtocol?
     var accountGeneration = UUID()
+    var accountTask: Task<Void, Never>?
+    private var accountServiceReady = false
     var onAccountStateChanged: ((VPNServiceState) -> Void)?
     @Published var sshConfigurationError: String?
+    @Published var state: VPNServiceState = .disabled {
+        didSet { onAccountStateChanged?(state) }
+    }
 
+    @Published var systemVPNRequested = false
+    private var startSystemVPNWhenSignedIn = false
     @Published var tunnelState: VPNServiceState = .disabled {
         didSet {
-            if usesAccountConnection { onAccountStateChanged?(tunnelState) }
             if tunnelState == .connecting {
                 progress = .init(stage: .initial, downloadProgress: nil)
             }
-            if case let .failed(tunnelError) = tunnelState, tunnelState != oldValue,
-               tunnelError != .networkExtensionError(.unconfigured)
-            {
+            if case let .failed(tunnelError) = tunnelState, tunnelState != oldValue {
                 onFailure?(tunnelError)
             }
         }
@@ -102,25 +104,16 @@ final class CoderVPNService: NSObject, VPNService {
         }
     }
 
-    var state: VPNServiceState {
-        if usesAccountConnection {
-            if configurationInProgress { return .configuring }
-            if startWhenReady, accountConfiguration != nil, tunnelState.canBeStarted {
-                startWhenReady = false
-                Task { await start() }
-            }
-            return tunnelState
-        }
+    var systemVPNState: VPNServiceState {
+        if configurationInProgress, systemVPNRequested { return .configuring }
+        if tunnelState == .disconnecting { return .disconnecting }
+        guard systemVPNRequested else { return .disabled }
+        if sysExtnState == .uninstalled { return .configuring }
         guard sysExtnState == .installed else {
             return .failed(.systemExtensionError(sysExtnState))
         }
-        if configurationInProgress { return .configuring }
         guard neState == .enabled || neState == .disabled else {
             return .failed(.networkExtensionError(neState))
-        }
-        if startWhenReady, tunnelState.canBeStarted {
-            startWhenReady = false
-            Task { await start() }
         }
         return tunnelState
     }
@@ -129,14 +122,9 @@ final class CoderVPNService: NSObject, VPNService {
 
     @Published var menuState: VPNMenuState = .init()
 
-    // Whether the VPN should start as soon as possible
-    var startWhenReady: Bool = false
     var onStart: (() -> Void)?
-    var beforeAccountConnect: (() async -> Void)?
     var onAccountConnected: ((URL, UUID) async -> Void)?
     var onAccountDisconnected: (() async -> Void)?
-    var onSystemExtensionInstalled: (() -> Void)?
-    var onRestoredVPNConnection: ((NETunnelProviderSession) -> Void)?
     private var configurationTask: Task<Void, Never>?
     @Published private(set) var configurationInProgress = false
     var onFailure: ((VPNServiceError) -> Void)?
@@ -146,47 +134,66 @@ final class CoderVPNService: NSObject, VPNService {
     /// only stores a weak reference to the delegate.
     var systemExtnDelegate: SystemExtensionDelegate<CoderVPNService>?
 
-    var serverAddress: String?
-
     override init() {
         super.init()
     }
 
-    func start() async {
-        if configurationInProgress {
-            startWhenReady = true
-            return
-        }
-        switch tunnelState {
-        case .disabled, .failed:
-            break
-        default:
-            return
-        }
+    func activateConnections(proto: NETunnelProviderProtocol?, startVPNOnLaunch: Bool) {
+        accountServiceReady = true
+        startSystemVPNWhenSignedIn = startVPNOnLaunch
+        accountConfiguration = proto
+        scheduleAccountConnection(connect: proto != nil)
+        if let proto { restoreOrStartSystemVPN(proto: proto) }
+    }
 
-        menuState.clear()
-        if usesAccountConnection {
-            await startAccountConnection()
-            return
-        }
-        await startTunnel()
-        logger.debug("network extension enabled")
+    func start() async {
+        guard accountConfiguration != nil, state.canBeStarted else { return }
+        scheduleAccountConnection(connect: true)
+        await accountTask?.value
     }
 
     func stop() async {
-        if usesAccountConnection {
-            await stopAccountConnection()
-            return
-        }
-        guard tunnelState == .connected else { return }
-        await stopTunnel()
-        await onAccountDisconnected?()
-        logger.info("network extension stopped")
+        scheduleAccountConnection(connect: false)
+        await accountTask?.value
     }
 
-    func restoreNetworkExtensionConfiguration(proto: NETunnelProviderProtocol?) {
-        enqueueConfiguration {
-            await self.restoreNetworkExtensionConfig(proto: proto)
+    func startSystemVPN() async {
+        guard let proto = accountConfiguration, tunnelState != .connected, tunnelState != .connecting
+        else { return }
+        systemVPNRequested = true
+        if sysExtnState != .installed {
+            if sysExtnState != .needsUserApproval { installSystemExtension() }
+            return
+        }
+        enqueueConfiguration { [self] in
+            guard systemVPNRequested, matchesAccount(proto),
+                  tunnelState != .connected, tunnelState != .connecting else { return }
+            await configureNetworkExtension(proto: proto)
+            guard systemVPNRequested, matchesAccount(proto), neState == .disabled else { return }
+            tunnelState = .connecting
+            await startTunnel(proto: proto)
+        }
+    }
+
+    func stopSystemVPN() async {
+        systemVPNRequested = false
+        startSystemVPNWhenSignedIn = false
+        guard let proto = accountConfiguration else { return }
+        enqueueConfiguration { [self] in
+            await stopTunnel(proto: proto)
+        }
+        await configurationTask?.value
+    }
+
+    private func restoreOrStartSystemVPN(proto: NETunnelProviderProtocol) {
+        if startSystemVPNWhenSignedIn {
+            startSystemVPNWhenSignedIn = false
+            Task { await startSystemVPN() }
+        } else {
+            enqueueConfiguration { [self] in
+                guard matchesAccount(proto) else { return }
+                await restoreNetworkExtensionConfig(proto: proto)
+            }
         }
     }
 
@@ -200,135 +207,96 @@ final class CoderVPNService: NSObject, VPNService {
         }
     }
 
+    func matchesAccount(_ proto: NETunnelProviderProtocol) -> Bool {
+        VPNProfileMigration.canReuse(saved: accountConfiguration, requested: proto)
+    }
+
     func configureTunnelProviderProtocol(proto: NETunnelProviderProtocol?) {
-        if usesAccountConnection {
-            let previous = accountConfiguration
-            accountConfiguration = proto
-            serverAddress = proto?.serverAddress
-            if proto == nil { startWhenReady = false }
-            if previous != nil, proto.map({ VPNProfileMigration.canReuse(saved: previous, requested: $0) }) != true {
-                enqueueConfiguration { await self.stopAccountConnection() }
-            }
-            if startWhenReady, proto != nil, tunnelState.canBeStarted {
-                startWhenReady = false
-                Task { await start() }
-            }
-            objectWillChange.send()
-            return
-        }
-        // Startup restoration will use the latest saved sign-in once activation completes.
-        guard proto == nil || sysExtnState == .installed else { return }
-        enqueueConfiguration { [self] in
-            await beforeAccountConnect?()
-            if let proto {
-                serverAddress = proto.serverAddress
-                await configureNetworkExtension(proto: proto)
-                // this just configures the VPN, it doesn't enable it
-                tunnelState = .disabled
-            } else {
-                do throws(VPNServiceError) {
-                    try await removeNetworkExtension()
-                    neState = .unconfigured
-                    tunnelState = .disabled
-                } catch {
-                    logger.error("failed to remove configuration: \(error)")
-                    neState = .failed("Failed to remove configuration: \(error.description)")
+        let previous = accountConfiguration
+        let unchanged = proto.map(matchesAccount) ?? (previous == nil)
+        guard !unchanged else { return }
+        accountConfiguration = proto
+        guard accountServiceReady else { return }
+        scheduleAccountConnection(connect: proto != nil)
+        if let previous {
+            let oldToken = previous.providerConfiguration?["token"] as? String
+            let newToken = proto?.providerConfiguration?["token"] as? String
+            let sameLogin = proto?.serverAddress == previous.serverAddress && newToken == oldToken
+            let restartVPN = systemVPNRequested && sameLogin
+            systemVPNRequested = false
+            enqueueConfiguration { [self] in
+                await retireSystemVPN(proto: previous)
+                if restartVPN, let proto, matchesAccount(proto) {
+                    systemVPNRequested = true
+                    guard sysExtnState == .installed else {
+                        installSystemExtension()
+                        return
+                    }
+                    await configureNetworkExtension(proto: proto)
+                    guard systemVPNRequested, matchesAccount(proto), neState == .disabled else { return }
+                    tunnelState = .connecting
+                    await startTunnel(proto: proto)
                 }
             }
+        } else if let proto {
+            restoreOrStartSystemVPN(proto: proto)
         }
     }
 
-    func onExtensionPeerUpdate(_ diff: Data) {
-        if usesAccountConnection, tunnelState != .connecting, tunnelState != .connected { return }
-        logger.info("network extension peer update")
-        do {
-            let msg = try Vpn_PeerUpdate(serializedBytes: diff)
-            debugPrint(msg)
-            applyPeerUpdate(with: msg)
-        } catch {
-            logger.error("failed to decode peer update \(error)")
-        }
-    }
+    /// The VPN helper still establishes the system tunnel, but the menu always
+    /// uses the authenticated account catalog. Shared VPN peer updates cannot
+    /// replace the signed-in user's workspace list.
+    func onExtensionPeerUpdate(_: Data) {}
 
-    func onExtensionPeerState(_ data: Data?) {
-        guard let data else {
-            logger.error("could not retrieve peer state from network extension, it may not be running")
-            return
-        }
-        logger.info("received network extension peer state")
-        do {
-            let msg = try Vpn_PeerUpdate(serializedBytes: data)
-            debugPrint(msg)
-            menuState.clear()
-            applyPeerUpdate(with: msg)
-        } catch {
-            logger.error("failed to decode peer update \(error)")
-        }
-    }
+    func onExtensionPeerState(_: Data?) {}
 
     func onProgress(stage: ProgressStage, downloadProgress: DownloadProgress?) {
         progress = .init(stage: stage, downloadProgress: downloadProgress)
-    }
-
-    func applyPeerUpdate(with update: Vpn_PeerUpdate) {
-        // Delete agents
-        update.deletedAgents.forEach { menuState.deleteAgent(withId: $0.id) }
-        update.deletedWorkspaces.forEach { menuState.deleteWorkspace(withId: $0.id) }
-        // Upsert workspaces before agents to populate agent workspace names
-        update.upsertedWorkspaces.forEach { menuState.upsertWorkspace($0) }
-        update.upsertedAgents.forEach { menuState.upsertAgent($0) }
     }
 }
 
 extension CoderVPNService {
     func vpnDidUpdate(_ connection: NETunnelProviderSession) {
-        switch (tunnelState, connection.status) {
-        // Any -> Disconnected: Update UI w/ error if present
-        case (_, .disconnected):
-            connection.fetchLastDisconnectError { err in
-                Task { @MainActor in
-                    await self.onAccountDisconnected?()
-                    self.tunnelState = if let err {
-                        .failed(.internalError(err.localizedDescription))
-                    } else {
-                        .disabled
-                    }
-                }
-            }
-        // Connecting -> Connecting: no-op
-        case (.connecting, .connecting):
-            break
-        // Connected -> Connected: no-op
-        case (.connected, .connected):
-            break
-        // Non-connecting -> Connecting: Establish XPC
-        case (_, .connecting):
-            // Detached to run ASAP
-            // TODO: Switch to `Task.immediate` once stable
-            Task.detached { try? await self.xpc.ping() }
+        guard let proto = connection.manager.protocolConfiguration as? NETunnelProviderProtocol,
+              matchesAccount(proto)
+        else { return }
+        switch connection.status {
+        case .disconnected:
+            systemVPNDidDisconnect(connection)
+        case .connecting, .reasserting:
+            guard tunnelState != .disconnecting else { return }
+            if tunnelState != .connecting { Task.detached { try? await self.xpc.ping() } }
+            systemVPNRequested = true
+            sysExtnState = .installed
+            neState = .enabled
             tunnelState = .connecting
-        // Non-connected -> Connected:
-        // - Retrieve Peers
-        // - Run `onStart` closure
-        case (_, .connected):
-            onStart?()
-            // Detached to run ASAP
-            // TODO: Switch to `Task.immediate` once stable
-            Task.detached { try? await self.xpc.getPeerState() }
+        case .connected:
+            guard tunnelState != .disconnecting else { return }
+            systemVPNRequested = true
+            sysExtnState = .installed
+            neState = .enabled
             tunnelState = .connected
-        // Any -> Reasserting
-        case (_, .reasserting):
-            tunnelState = .connecting
-        // Any -> Disconnecting
-        case (_, .disconnecting):
+        case .disconnecting:
             tunnelState = .disconnecting
-        // Any -> Invalid
-        case (_, .invalid):
-            // Removing/replacing a VPN can send a delayed notification from its old manager.
-            // Check the currently saved profile before declaring the new configuration invalid.
+        case .invalid:
             Task { await checkInvalidVPNConfiguration() }
         @unknown default:
             tunnelState = .disabled
+        }
+    }
+
+    private func systemVPNDidDisconnect(_ connection: NETunnelProviderSession) {
+        let generation = accountGeneration
+        let wasRequested = systemVPNRequested
+        systemVPNRequested = false
+        tunnelState = .disabled
+        guard wasRequested else { return }
+        connection.fetchLastDisconnectError { err in
+            Task { @MainActor in
+                guard !self.systemVPNRequested, self.accountGeneration == generation, let err else { return }
+                self.systemVPNRequested = true
+                self.tunnelState = .failed(.internalError(err.localizedDescription))
+            }
         }
     }
 }

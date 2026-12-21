@@ -62,6 +62,7 @@ public enum OpenError: Error {
     case invalidWorkspace(workspace: String)
     case invalidAgent(workspace: String, agent: String)
     case coderConnectOffline
+    case systemVPNRequired
     case couldNotCreateRDPURL(String)
 
     public var description: String {
@@ -69,7 +70,9 @@ public enum OpenError: Error {
         case let .invalidWorkspace(ws):
             "Could not find workspace '\(ws)'. Does it exist?"
         case .coderConnectOffline:
-            "Coder Connect must be running."
+            "Connect to your Coder account first."
+        case .systemVPNRequired:
+            "Enable macOS VPN in Coder Desktop Settings to open this RDP connection."
         case let .invalidAgent(workspace: workspace, agent: agent):
             "Could not find agent '\(agent)' in workspace '\(workspace)'. Is the workspace running?"
         case let .couldNotCreateRDPURL(rdpString):

@@ -51,3 +51,28 @@ struct VPNProfileMigrationTests {
         #expect(VPNProfileMigration.acceptsNotifications(development, released: false))
     }
 }
+
+@MainActor
+struct IndependentConnectionStateTests {
+    @Test
+    func vpnTransitionsDoNotChangeTheAccountConnectionOrStopFileSync() async {
+        let service = CoderVPNService()
+        service.state = .connected
+        var disconnects = 0
+        service.onAccountDisconnected = { disconnects += 1 }
+        service.systemVPNRequested = true
+        service.sysExtnState = .installed
+        service.neState = .enabled
+        service.tunnelState = .connected
+        #expect(service.systemVPNState == .connected)
+        #expect(service.state == .connected)
+
+        service.tunnelState = .failed(.internalError("Test VPN failure"))
+        #expect(service.systemVPNState == .failed(.internalError("Test VPN failure")))
+        #expect(service.state == .connected)
+        await service.stopSystemVPN()
+        #expect(service.systemVPNState == .disabled)
+        #expect(service.state == .connected)
+        #expect(disconnects == 0)
+    }
+}

@@ -1,23 +1,21 @@
 import Foundation
 import Subprocess
 
-public enum CoderConnectMode: String, CaseIterable, Identifiable, Sendable {
-    case account
-    case systemVPN
-
-    public static let preferenceKey = "CoderConnectionMode"
-    public static let current = Self(preference: UserDefaults.standard.string(forKey: preferenceKey))
-    public var id: Self { self }
-
-    public init(preference: String?) {
-        self = Self(rawValue: preference ?? "") ?? .account
-    }
-
-    public var title: String {
-        switch self {
-        case .account: "Per-user connection"
-        case .systemVPN: "macOS VPN"
+/// Migrate the previous mode selector once, so an account-only launch
+/// preference cannot turn on the optional shared VPN during an upgrade.
+public enum SystemVPNPreferences {
+    public static func migrate(defaults: UserDefaults = .standard) {
+        let marker = "MigratedIndependentSystemVPNPreferences"
+        guard !defaults.bool(forKey: marker) else { return }
+        let previousMode = defaults.string(forKey: "CoderConnectionMode")
+        // A previous release without an account transport used this setting
+        // specifically for its VPN. Preserve that choice for upstream users.
+        let usedAccountTransport = defaults.string(forKey: "CoderDesktopOriginalSyncAccount") != nil
+        if previousMode != "systemVPN", previousMode != nil || usedAccountTransport {
+            defaults.set(false, forKey: "StartVPNOnLaunch")
         }
+        defaults.removeObject(forKey: "CoderConnectionMode")
+        defaults.set(true, forKey: marker)
     }
 }
 
@@ -29,7 +27,7 @@ public enum AccountTransportPaths {
 
     public static let socket = directory.appending(path: "s")
     public static let sshConfig = directory.appending(path: "ssh.conf")
-    public static let activeSSHConfiguration = CoderConnectMode.current == .account ? sshConfig.path : "none"
+    public static let activeSSHConfiguration = sshConfig.path
     public static let executable = Bundle.main.url(forResource: "coder-account-transport", withExtension: nil)
 
     public static func prepare() throws {
@@ -203,9 +201,13 @@ public final class AccountTransport {
         do {
             try input?.write(contentsOf: payload + Data([0x0A]))
             let reader = readiness.fileHandleForReading
-            let ready = try await Task.detached {
-                try reader.read(upToCount: 6) == Data("READY\n".utf8)
-            }.value
+            let ready = try await withTaskCancellationHandler {
+                try await Task.detached {
+                    try reader.read(upToCount: 6) == Data("READY\n".utf8)
+                }.value
+            } onCancel: {
+                try? credentials.fileHandleForWriting.close()
+            }
             guard ready, self.process === process, process.isRunning else {
                 throw AccountTransportError.connectionFailed
             }

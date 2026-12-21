@@ -33,6 +33,8 @@ public class MutagenDaemon: FileSyncDaemon {
     private var mutagenProcess: Subprocess?
     private let mutagenPath: URL!
     private let sshConfigPath: String
+    let requiresCoderAccount: Bool
+    var coderAccountSelected = false
     let originalMutagenDataDirectory: URL
     var mutagenDataDirectory: URL
     var mutagenDaemonSocket: URL
@@ -50,7 +52,7 @@ public class MutagenDaemon: FileSyncDaemon {
     /// Protect start & stop transitions against re-entrancy
     private let transition = AsyncSemaphore(value: 1)
 
-    public init(mutagenPath: URL? = nil, sshConfigPath: String = "none",
+    public init(mutagenPath: URL? = nil, sshConfigPath: String = "none", requiresCoderAccount: Bool = false,
                 mutagenDataDirectory: URL = FileManager.default.urls(
                     for: .applicationSupportDirectory,
                     in: .userDomainMask
@@ -58,6 +60,7 @@ public class MutagenDaemon: FileSyncDaemon {
     {
         self.mutagenPath = mutagenPath
         self.sshConfigPath = sshConfigPath
+        self.requiresCoderAccount = requiresCoderAccount
         originalMutagenDataDirectory = mutagenDataDirectory
         self.mutagenDataDirectory = mutagenDataDirectory
         mutagenDaemonSocket = mutagenDataDirectory.appending(path: "daemon").appending(path: "daemon.sock")
@@ -72,6 +75,7 @@ public class MutagenDaemon: FileSyncDaemon {
     }
 
     public func tryStart() async {
+        guard !requiresCoderAccount || coderAccountSelected else { return }
         if case .failed = state { state = .stopped }
         if mutagenDataDirectory == originalMutagenDataDirectory,
            Bundle.main.object(forInfoDictionaryKey: "MigrateLegacyForkSyncState") as? Bool == true
@@ -103,6 +107,7 @@ public class MutagenDaemon: FileSyncDaemon {
     }
 
     func start() async throws(DaemonError) {
+        guard !requiresCoderAccount || coderAccountSelected else { throw .daemonNotRunning }
         if case .unavailable = state { return }
 
         // Stop an orphaned daemon, if there is one

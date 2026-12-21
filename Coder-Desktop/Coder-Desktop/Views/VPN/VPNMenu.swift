@@ -15,39 +15,9 @@ struct VPNMenu<VPN: VPNService, FS: FileSyncDaemon>: View {
         VStackLayout(alignment: .leading) {
             // CoderVPN Stack
             VStack(alignment: .leading, spacing: Theme.Size.trayPadding) {
-                HStack {
-                    Toggle(isOn: Binding(
-                        get: { vpn.state == .connected || vpn.state == .connecting },
-                        set: { isOn in Task {
-                            if isOn {
-                                // Clicking the toggle while logged out should
-                                // open the login window, then start the VPN asap
-                                if !state.hasSession {
-                                    vpn.startWhenReady = true
-                                    openWindow(id: .login)
-                                } else {
-                                    await vpn.start()
-                                }
-                            } else {
-                                await vpn.stop()
-                            }
-                        }
-                        }
-                    )) {
-                        Text("Coder Connect")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .font(.body.bold())
-                            .foregroundColor(.primary)
-                    }.toggleStyle(.switch)
-                        .disabled(vpnDisabled)
-                }
-                Text(vpn.usesAccountConnection ? "Private to this macOS account" : "Shared macOS VPN")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 if let error = vpn.sshConfigurationError {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
-                Divider()
                 Text("Workspaces")
                     .font(.headline)
                     .foregroundColor(.secondary)
@@ -130,20 +100,6 @@ struct VPNMenu<VPN: VPNService, FS: FileSyncDaemon>: View {
                     try? await Task.sleep(for: .seconds(2))
                 }
             }
-    }
-
-    private var vpnDisabled: Bool {
-        // Always enabled if signed out, as that will open the sign in window
-        state.hasSession && (
-            vpn.state == .configuring ||
-                vpn.state == .connecting ||
-                vpn.state == .disconnecting ||
-                // Prevent starting the VPN before the user has approved the system extension.
-                vpn.state == .failed(.systemExtensionError(.needsUserApproval)) ||
-                // Prevent starting the VPN without a VPN configuration.
-                vpn.state == .failed(.networkExtensionError(.unconfigured)) ||
-                vpn.state == .failed(.networkExtensionError(.awaitingConsoleSession))
-        )
     }
 }
 

@@ -154,7 +154,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
         .onChange(of: localPath) { _, _ in resetExclusionReview() }
         .onChange(of: remotePath) { _, _ in resetExclusionReview() }
         .onChange(of: remoteHostname) { _, _ in resetExclusionReview() }
-        .disabled(loading)
+        .disabled(loading || vpn.state != .connected)
         .alert("Apply exclusion rules?", isPresented: $migrationConfirmation) {
             Button("Cancel", role: .cancel) {}
             Button("Apply & Resume") { migrationApproved = true; Task { await submit() } }
@@ -208,7 +208,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
         }
         .sheet(isPresented: $pickingRemote) {
             FilePicker(host: remoteHostname!, outputAbsPath: $remotePath,
-                       useAccountConnection: vpn.usesAccountConnection)
+                       useAccountConnection: true)
                 .frame(width: 300, height: 400)
         }
     }
@@ -274,7 +274,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     // swiftlint:disable:next function_body_length cyclomatic_complexity
     func submit(skipMetadataCheck: Bool = false) async {
         createError = nil
-        guard let remoteHostname, let agent = selectedAgent else { return }
+        guard vpn.state == .connected, let remoteHostname, let agent = selectedAgent else { return }
         if needsExclusionReview {
             reviewingExclusions = true
             return

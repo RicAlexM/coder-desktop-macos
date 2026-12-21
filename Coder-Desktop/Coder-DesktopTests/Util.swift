@@ -25,7 +25,19 @@ class MockVPNService: VPNService, ObservableObject {
     }
 
     func configureTunnelProviderProtocol(proto _: NETunnelProviderProtocol?) {}
-    var startWhenReady: Bool = false
+    @Published var systemVPNState: VPNServiceState = .disabled
+    var onSystemVPNStart: (() async -> Void)?
+    var onSystemVPNStop: (() async -> Void)?
+
+    func startSystemVPN() async {
+        systemVPNState = .connecting
+        await onSystemVPNStart?()
+    }
+
+    func stopSystemVPN() async {
+        systemVPNState = .disconnecting
+        await onSystemVPNStop?()
+    }
 }
 
 @MainActor

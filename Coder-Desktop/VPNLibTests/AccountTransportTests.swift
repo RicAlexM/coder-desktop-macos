@@ -4,12 +4,31 @@ import Testing
 
 @MainActor
 struct AccountTransportTests {
+    @Test(arguments: [nil, "account", "headless", "systemVPN"] as [String?])
+    func migratesOnlyExplicitSystemVPNStartupPreference(mode: String?) throws {
+        let suite = "CoderVPNPreferencesTest-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(mode, forKey: "CoderConnectionMode")
+        defaults.set("previous-account", forKey: "CoderDesktopOriginalSyncAccount")
+        defaults.set(true, forKey: "StartVPNOnLaunch")
+        SystemVPNPreferences.migrate(defaults: defaults)
+        #expect(defaults.bool(forKey: "StartVPNOnLaunch") == (mode == "systemVPN"))
+        #expect(defaults.object(forKey: "CoderConnectionMode") == nil)
+        defaults.set(true, forKey: "StartVPNOnLaunch")
+        SystemVPNPreferences.migrate(defaults: defaults)
+        #expect(defaults.bool(forKey: "StartVPNOnLaunch"))
+        #expect(AccountTransportPaths.activeSSHConfiguration == AccountTransportPaths.sshConfig.path)
+    }
+
     @Test
-    func connectionModeDefaultsToPerUserAndRetainsExplicitVPNSelection() {
-        #expect(CoderConnectMode(preference: nil) == .account)
-        #expect(CoderConnectMode(preference: "automatic") == .account)
-        #expect(CoderConnectMode(preference: "headless") == .account)
-        #expect(CoderConnectMode(preference: "systemVPN") == .systemVPN)
+    func preservesOriginalMacOSVPNLaunchPreference() throws {
+        let suite = "CoderOriginalVPNPreferencesTest-\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "StartVPNOnLaunch")
+        SystemVPNPreferences.migrate(defaults: defaults)
+        #expect(defaults.bool(forKey: "StartVPNOnLaunch"))
     }
 
     @Test

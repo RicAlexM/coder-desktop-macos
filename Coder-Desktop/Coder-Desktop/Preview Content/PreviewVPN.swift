@@ -81,5 +81,13 @@ final class PreviewVPN: Coder_Desktop.VPNService {
         state = .connecting
     }
 
-    var startWhenReady: Bool = false
+    @Published var systemVPNState: VPNServiceState = .disabled
+
+    func startSystemVPN() async {
+        systemVPNState = .connected
+    }
+
+    func stopSystemVPN() async {
+        systemVPNState = .disabled
+    }
 }

@@ -46,6 +46,8 @@ class URLHandler {
             throw .coderConnectOffline
         }
 
+        guard vpn.systemVPNState == .connected else { throw .systemVPNRequired }
+
         guard let workspace = vpn.menuState.findWorkspace(name: workspace) else {
             throw .invalidWorkspace(workspace: workspace)
         }

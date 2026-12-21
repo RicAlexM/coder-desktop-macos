@@ -27,7 +27,7 @@ struct VPNStateTests {
         try await ViewHosting.host(view) {
             try await sut.inspection.inspect { view in
                 #expect(throws: Never.self) {
-                    try view.find(text: "Enable Coder Connect to see workspaces")
+                    try view.find(text: "Connecting to Coder…")
                 }
             }
         }
@@ -40,22 +40,7 @@ struct VPNStateTests {
 
         try await ViewHosting.host(view) {
             try await sut.inspection.inspect { view in
-                _ = try view.find(text: "Configuring Coder VPN…")
-                _ = try view.find(text: "Approve the macOS VPN permission if prompted. " +
-                    "Check the Mac’s other displays if the prompt is missing.")
-            }
-        }
-    }
-
-    @Test
-    func awaitingConsoleSessionState() async throws {
-        defer { state.clearSession() }
-        vpn.state = .failed(.networkExtensionError(.awaitingConsoleSession))
-
-        try await ViewHosting.host(view) {
-            try await sut.inspection.inspect { view in
-                _ = try view.find(text: "VPN approval is waiting for your active macOS login session.")
-                _ = try view.find(button: "Retry VPN configuration")
+                _ = try view.find(text: "Connecting to Coder…")
             }
         }
     }
@@ -67,7 +52,7 @@ struct VPNStateTests {
 
         try await ViewHosting.host(view) {
             try await sut.inspection.inspect { view in
-                _ = try view.find(text: "Starting Coder Connect...")
+                _ = try view.find(text: "Connecting to Coder…")
             }
         }
     }
@@ -79,7 +64,7 @@ struct VPNStateTests {
 
         try await ViewHosting.host(view) {
             try await sut.inspection.inspect { view in
-                _ = try view.find(text: "Stopping Coder Connect...")
+                _ = try view.find(ViewType.ProgressView.self)
             }
         }
     }

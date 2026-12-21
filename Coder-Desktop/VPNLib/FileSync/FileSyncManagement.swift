@@ -4,6 +4,7 @@ import Foundation
 public extension MutagenDaemon {
     func refreshSessions() async {
         guard case .running = state else { return }
+        let directory = mutagenDataDirectory
         let sessions: Synchronization_ListResponse
         do {
             sessions = try await client!.sync.list(Synchronization_ListRequest.with { req in
@@ -12,9 +13,11 @@ public extension MutagenDaemon {
                 }
             })
         } catch {
+            guard case .running = state, mutagenDataDirectory == directory else { return }
             state = .failed(.grpcFailure(error))
             return
         }
+        guard case .running = state, mutagenDataDirectory == directory else { return }
         sessionState = sessions.sessionStates.map { FileSyncSession(state: $0) }
     }
 

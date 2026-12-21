@@ -21,11 +21,10 @@ struct VPNMenuTests {
     }
 
     @Test
-    func vPNLoggedOut() async throws {
+    func signedOutShowsSignInWithoutConnectionToggle() async throws {
         try await ViewHosting.host(view) {
             try await sut.inspection.inspect { view in
-                let toggle = try view.find(ViewType.Toggle.self)
-                #expect(!toggle.isDisabled())
+                #expect(throws: (any Error).self) { try view.find(ViewType.Toggle.self) }
                 #expect(throws: Never.self) { try view.find(text: "Sign in to use Coder Desktop") }
                 #expect(throws: Never.self) { try view.find(button: "Sign in") }
             }
@@ -33,111 +32,63 @@ struct VPNMenuTests {
     }
 
     @Test
-    func vPNLoggedOutUnconfigured() async throws {
-        vpn.state = .failed(.networkExtensionError(.unconfigured))
-        try await ViewHosting.host(view) {
-            try await sut.inspection.inspect { view in
-                let toggle = try view.find(ViewType.Toggle.self)
-                // Toggle should be enabled even with a failure that would
-                // normally make it disabled, because we're signed out.
-                #expect(!toggle.isDisabled())
-                #expect(throws: Never.self) { try view.find(text: "Sign in to use Coder Desktop") }
-                #expect(throws: Never.self) { try view.find(button: "Sign in") }
-            }
-        }
-    }
-
-    @Test
-    func startStopCalled() async throws {
-        try await ViewHosting.host(view) {
-            try await sut.inspection.inspect { view in
-                var toggle = try view.find(ViewType.Toggle.self)
-                #expect(try !toggle.isOn())
-
-                vpn.onStart = {
-                    vpn.state = .connected
-                }
-                await vpn.start()
-
-                toggle = try view.find(ViewType.Toggle.self)
-                #expect(try toggle.isOn())
-
-                vpn.onStop = {
-                    vpn.state = .disabled
-                }
-                await vpn.stop()
-                #expect(try !toggle.isOn())
-            }
-        }
-    }
-
-    @Test
-    func vPNDisabledWhileConnecting() async throws {
-        defer { state.clearSession() }
-        vpn.state = .disabled
-        try state.login(baseAccessURL: #require(URL(string: "https://coder.example.com")), sessionToken: "fake-token")
-
-        try await ViewHosting.host(view) {
-            try await sut.inspection.inspect { view in
-                var toggle = try view.find(ViewType.Toggle.self)
-                #expect(try !toggle.isOn())
-
-                vpn.onStart = {
-                    vpn.state = .connecting
-                }
-                await vpn.start()
-
-                toggle = try view.find(ViewType.Toggle.self)
-                #expect(toggle.isDisabled())
-            }
-        }
-    }
-
-    @Test
-    func vPNDisabledWhileDisconnecting() async throws {
-        defer { state.clearSession() }
-        vpn.state = .disabled
-        try state.login(baseAccessURL: #require(URL(string: "https://coder.example.com")), sessionToken: "fake-token")
-
-        try await ViewHosting.host(view) {
-            try await sut.inspection.inspect { view in
-                var toggle = try view.find(ViewType.Toggle.self)
-                #expect(try !toggle.isOn())
-
-                vpn.onStart = {
-                    vpn.state = .connected
-                }
-                await vpn.start()
-                #expect(try toggle.isOn())
-
-                vpn.onStop = {
-                    vpn.state = .disconnecting
-                }
-                await vpn.stop()
-
-                toggle = try view.find(ViewType.Toggle.self)
-                #expect(toggle.isDisabled())
-            }
-        }
-    }
-
-    @Test
-    func offWhenFailed() async throws {
+    func workspaceAndFileSyncAccessDoNotRequireSystemVPN() async throws {
         defer { state.clearSession() }
         try state.login(baseAccessURL: #require(URL(string: "https://coder.example.com")), sessionToken: "fake-token")
+        vpn.state = .connected
+        vpn.systemVPNState = .disabled
+        try await ViewHosting.host(view) {
+            try await sut.inspection.inspect { view in
+                #expect(throws: (any Error).self) { try view.find(ViewType.Toggle.self) }
+                #expect(throws: Never.self) { try view.find(button: "File sync") }
+                #expect(throws: Never.self) { try view.find(text: "Workspaces") }
+                vpn.systemVPNState = .failed(.networkExtensionError(.unconfigured))
+                #expect(throws: Never.self) { try view.find(button: "File sync") }
+            }
+        }
+    }
+}
 
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct SystemVPNSectionTests {
+    let vpn = MockVPNService()
+    let state = AppState(persistent: false)
+    let sut = SystemVPNSection<MockVPNService>()
+
+    @Test
+    func switchingVPNDoesNotDisconnectAccount() async throws {
+        defer { state.clearSession() }
+        try state.login(baseAccessURL: #require(URL(string: "https://coder.example.com")), sessionToken: "fake-token")
+        vpn.state = .connected
+        vpn.onSystemVPNStart = { vpn.systemVPNState = .connected }
+        vpn.onSystemVPNStop = { vpn.systemVPNState = .disabled }
+        let view = sut.environmentObject(vpn).environmentObject(state)
         try await ViewHosting.host(view) {
             try await sut.inspection.inspect { view in
                 let toggle = try view.find(ViewType.Toggle.self)
                 #expect(try !toggle.isOn())
-
-                vpn.onStart = {
-                    vpn.state = .failed(.internalError("This is a long error message!"))
-                }
-                await vpn.start()
-
+                await vpn.startSystemVPN()
+                #expect(try toggle.isOn())
+                #expect(vpn.state == .connected)
+                await vpn.stopSystemVPN()
                 #expect(try !toggle.isOn())
-                #expect(!toggle.isDisabled())
+                #expect(vpn.state == .connected)
+            }
+        }
+    }
+
+    @Test
+    func vpnApprovalIsContainedInSettings() async throws {
+        defer { state.clearSession() }
+        try state.login(baseAccessURL: #require(URL(string: "https://coder.example.com")), sessionToken: "fake-token")
+        vpn.state = .connected
+        vpn.systemVPNState = .failed(.networkExtensionError(.awaitingConsoleSession))
+        try await ViewHosting.host(sut.environmentObject(vpn).environmentObject(state)) {
+            try await sut.inspection.inspect { view in
+                _ = try view.find(text: "macOS VPN approval requires the active Mac login session.")
+                _ = try view.find(button: "Retry VPN configuration")
+                #expect(vpn.state == .connected)
             }
         }
     }

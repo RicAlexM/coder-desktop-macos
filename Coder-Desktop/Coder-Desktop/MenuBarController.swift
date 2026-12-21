@@ -1,5 +1,4 @@
 import FluidMenuBarExtra
-import NetworkExtension
 import SwiftUI
 
 @MainActor
@@ -13,24 +12,8 @@ class MenuBarController {
 
     init(menuBarExtra: FluidMenuBarExtra) {
         self.menuBarExtra = menuBarExtra
-        // Off by default, as `vpnDidUpdate` isn't called until the VPN is configured
+        // Off until the signed-in account connection is available.
         menuBarExtra.setOpacity(offOpacity)
-    }
-
-    func vpnDidUpdate(_ connection: NETunnelProviderSession) {
-        switch connection.status {
-        case .connected:
-            stopAnimation()
-            menuBarExtra.setOpacity(onOpacity)
-        case .connecting, .reasserting, .disconnecting:
-            startAnimation()
-        case .invalid, .disconnected:
-            stopAnimation()
-            menuBarExtra.setOpacity(offOpacity)
-        @unknown default:
-            stopAnimation()
-            menuBarExtra.setOpacity(offOpacity)
-        }
     }
 
     func updateAccountState(_ state: VPNServiceState) {

@@ -35,7 +35,7 @@ struct VPNProgressView: View {
     }
 
     var defaultMessage: String {
-        state == .connecting ? "Starting Coder Connect..." : "Stopping Coder Connect..."
+        state == .connecting ? "Starting macOS VPN…" : "Stopping macOS VPN…"
     }
 
     var value: Float? {

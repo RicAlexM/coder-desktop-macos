@@ -20,11 +20,18 @@ public extension MutagenDaemon {
         return UserDefaults.standard.bool(forKey: Self.declinedPrefix + digest)
     }
 
+    /// Stop accessing any synchronization database until an authenticated
+    /// account has been selected again.
+    func deactivateCoderAccount() async {
+        coderAccountSelected = false
+        await stop()
+        sessionState = []
+    }
+
     /// The first authenticated account retains the existing sync baseline. Other Coder accounts
     /// have independent databases so a repeated workspace hostname cannot redirect an existing sync.
     func selectCoderAccount(deployment: URL, userID: UUID, assignLegacy: Bool) async {
-        await stop()
-        sessionState = []
+        await deactivateCoderAccount()
         let selection = Self.syncDirectory(original: originalMutagenDataDirectory, deployment: deployment,
                                            userID: userID, assignLegacy: assignLegacy, defaults: .standard)
         let digest = selection.digest
@@ -49,6 +56,7 @@ public extension MutagenDaemon {
         }
         mutagenDaemonSocket = mutagenDataDirectory.appending(path: "daemon/daemon.sock")
         logFile = mutagenDataDirectory.appending(path: "daemon.log")
+        coderAccountSelected = true
         await tryStart()
     }
 

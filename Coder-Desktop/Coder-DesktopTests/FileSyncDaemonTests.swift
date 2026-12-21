@@ -294,3 +294,20 @@ class FileSyncDaemonTests {
         }
     }
 }
+
+extension FileSyncDaemonTests {
+    @Test
+    func accountRequiredBeforeStartingFileSync() async throws {
+        let daemon = MutagenDaemon(mutagenPath: mutagenBinary, requiresCoderAccount: true,
+                                   mutagenDataDirectory: mutagenDataDirectory)
+        await daemon.tryStart()
+        #expect(statesEqual(daemon.state, .stopped))
+        await #expect(throws: DaemonError.self) {
+            try await daemon.createSession(arg: .init(
+                alpha: .init(path: mutagenAlphaDirectory.path(), protocolKind: .local),
+                beta: .init(path: mutagenBetaDirectory.path(), protocolKind: .local)
+            ))
+        }
+        #expect(daemon.sessionState.isEmpty)
+    }
+}

@@ -2,12 +2,13 @@
 
 ## New features
 
-- Support independent Coder Connect sessions for separate macOS users,
+- Automatically connect each signed-in macOS user to their Coder account,
   including background remote logins. File Sync, workspace browsing and SSH/IDE
-  access use the signed-in account's workspace permissions without a shared VPN.
-- Keep macOS VPN available as an explicit mode for applications that require
-  transparent workspace networking. The upgrade retires previous Coder VPN
-  profiles once and preserves profiles created by this mode on later updates.
+  access use the account's workspace permissions and independent sync state.
+- Offer macOS VPN independently in Network settings for applications that
+  require transparent workspace networking. Starting or stopping it does not
+  interrupt File Sync or the signed-in workspace connection. The upgrade
+  retires previous Coder VPN profiles once and preserves new profiles on later updates.
 - Start stopped workspaces directly from the menu bar and see the current
   workspace startup status while Coder provisions the workspace.
 

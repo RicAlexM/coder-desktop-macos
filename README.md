@@ -13,19 +13,19 @@ workspaces.
 
 ## What this fork adds
 
-### Per-account Coder Connect
+### Independent workspace access
 
 - File Sync, workspace browsing, SSH and desktop IDE connections use the
   signed-in user's Coder account through a private socket. Separate macOS
   users can connect simultaneously to different deployments and workspaces.
-- Coder Connect works in background remote login sessions and closes when
-  Coder Desktop quits. The app configures workspace SSH hostnames for the
-  current user automatically.
+- Signing in automatically connects the account, including background remote
+  login sessions. The app configures workspace SSH hostnames for the current
+  user and closes the private connection when Coder Desktop quits.
 - Existing sync sessions stay with their original Coder account. Other Coder
   accounts have independent synchronization state.
-- Choose **Settings → General → macOS VPN** when other applications require
-  transparent workspace networking. This mode uses the Mac's system VPN
-  and shares its routes with other local users.
+- Enable **Settings → Network → macOS VPN** when other applications require
+  transparent workspace networking. The system VPN shares its routes with
+  other local users and can be switched independently of File Sync and SSH.
 
 ### Workspace controls
 

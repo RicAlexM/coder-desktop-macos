@@ -127,8 +127,17 @@ struct FileSyncConfig<VPN: VPNService, FS: FileSyncDaemon>: View {
             // If the failure alert is dismissed without restarting the daemon,
             // (by clicking cancel) this makes it clear that the daemon
             // is still in a failed state.
-        }.navigationTitle("Coder File Sync \(fileSync.state.isFailed ? "- Failed" : "")")
-        .disabled(loading)
+        }.onChange(of: appState.sessionToken) { clearSelection() }
+        .onChange(of: appState.baseAccessURL) { clearSelection() }
+        .navigationTitle("Coder File Sync \(fileSync.state.isFailed ? "- Failed" : "")")
+        .disabled(loading || vpn.state != .connected)
+    }
+
+    private func clearSelection() {
+        selection = nil
+        addingNewSession = false
+        editingSession = nil
+        reclaimingSession = nil
     }
 
     var tableFooter: some View {

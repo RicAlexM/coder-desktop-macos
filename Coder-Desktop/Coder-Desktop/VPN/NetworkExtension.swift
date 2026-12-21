@@ -27,33 +27,14 @@ enum NetworkExtensionState: Equatable {
 /// An actor that handles configuring, enabling, and disabling the VPN tunnel via the
 /// NetworkExtension APIs.
 extension CoderVPNService {
-    /// Restore the saved configuration only after macOS has registered the current extension.
-    func restoreNetworkExtensionConfig(proto: NETunnelProviderProtocol?) async {
-        do {
-            let tm = try await getTunnelManager()
-            if let proto, !tm.isEnabled || tm.connection.status == .invalid ||
-                VPNProfileMigration.requiresReplacement(
-                    saved: tm.protocolConfiguration as? NETunnelProviderProtocol, requested: proto
-                )
-            {
-                await configureNetworkExtension(proto: proto)
-                return
-            }
-            neState = .disabled
-            serverAddress = tm.protocolConfiguration?.serverAddress
-            if let proto,
-               VPNProfileMigration.canReuse(saved: tm.protocolConfiguration as? NETunnelProviderProtocol,
-                                            requested: proto),
-               let connection = tm.connection as? NETunnelProviderSession, connection.status == .connected
-            {
-                vpnDidUpdate(connection)
-                onRestoredVPNConnection?(connection)
-            }
-        } catch {
-            neState = .unconfigured
-            if let proto {
-                await configureNetworkExtension(proto: proto)
-            }
+    /// Observe a matching connection at launch without creating a VPN profile
+    /// or requesting authorization for an account using private File Sync.
+    func restoreNetworkExtensionConfig(proto: NETunnelProviderProtocol) async {
+        guard let tm = try? await getTunnelManager(proto: proto), matchesAccount(proto),
+              let connection = tm.connection as? NETunnelProviderSession,
+              tm.isEnabled, connection.status != .invalid else { return }
+        if connection.status == .connected || connection.status == .connecting || connection.status == .reasserting {
+            vpnDidUpdate(connection)
         }
     }
 
@@ -67,6 +48,9 @@ extension CoderVPNService {
         }
         do {
             (tm, isNewProfile) = try await prepareNetworkManager(proto: proto)
+        } catch let error as VPNServiceError where error == .networkExtensionError(.awaitingConsoleSession) {
+            neState = .awaitingConsoleSession
+            return
         } catch {
             logger.error("could not prepare VPN profile: \(error.localizedDescription)")
             neState = .failed("Failed to prepare VPN configuration: \(error.localizedDescription)")
@@ -93,7 +77,6 @@ extension CoderVPNService {
                 neState = .failed("macOS did not save or enable the Coder VPN configuration.")
                 return
             }
-            serverAddress = proto.serverAddress
             neState = .disabled
             logger.info("verified Coder VPN profile")
         } catch {
@@ -109,13 +92,22 @@ extension CoderVPNService {
         proto: NETunnelProviderProtocol
     ) async throws -> (NETunnelProviderManager, Bool) {
         let tunnels = try await NETunnelProviderManager.loadAllFromPreferences().filter(ownsTunnel)
-        if tunnels.count == 1, let existing = tunnels.first,
-           VPNProfileMigration.canReuse(saved: existing.protocolConfiguration as? NETunnelProviderProtocol,
-                                        requested: proto)
-        {
+        guard systemVPNRequested, matchesAccount(proto) else {
+            throw VPNServiceError.internalError("The VPN configuration request was canceled.")
+        }
+        if let existing = tunnels.first(where: {
+            VPNProfileMigration.canReuse(saved: $0.protocolConfiguration as? NETunnelProviderProtocol, requested: proto)
+        }) {
             return (existing, false)
         }
-        // A changed configuration, stale signing identity or duplicate profile requires recreation.
+        // The macOS packet tunnel is shared. Never disconnect an active VPN
+        // belonging to a different Coder sign-in as a side effect of enabling it.
+        guard tunnels.allSatisfy({ $0.connection.status == .disconnected || $0.connection.status == .invalid }) else {
+            throw VPNServiceError.internalError("The Coder VPN is already in use by another account on this Mac.")
+        }
+        guard !VPNProfileMigration.awaitingConsoleSession else {
+            throw VPNServiceError.networkExtensionError(.awaitingConsoleSession)
+        }
         for tunnel in tunnels {
             try await tunnel.removeFromPreferences()
         }
@@ -125,54 +117,61 @@ extension CoderVPNService {
     }
 
     func checkInvalidVPNConfiguration() async {
-        guard !configurationInProgress, neState == .enabled || neState == .disabled else { return }
-        let current = try? await getTunnelManager()
-        guard !configurationInProgress, neState == .enabled || neState == .disabled else { return }
+        guard systemVPNRequested, !configurationInProgress, let proto = accountConfiguration else { return }
+        let current = try? await getTunnelManager(proto: proto)
+        guard systemVPNRequested, !configurationInProgress, matchesAccount(proto) else { return }
         if current?.isEnabled == true, current?.connection.status != .invalid { return }
         neState = .unconfigured
+        tunnelState = .disabled
     }
 
-    func removeNetworkExtension() async throws(VPNServiceError) {
+    /// Remove only the old sign-in's profile on account change or sign-out.
+    func retireSystemVPN(proto: NETunnelProviderProtocol) async {
+        await stopTunnel(proto: proto)
         do {
-            let tunnels = try await NETunnelProviderManager.loadAllFromPreferences()
-            for tunnel in tunnels where ownsTunnel(tunnel) {
+            let tunnels = try await NETunnelProviderManager.loadAllFromPreferences().filter(ownsTunnel)
+            for tunnel in tunnels where VPNProfileMigration.canReuse(
+                saved: tunnel.protocolConfiguration as? NETunnelProviderProtocol, requested: proto
+            ) {
                 try await tunnel.removeFromPreferences()
             }
         } catch {
-            throw .internalError(error.localizedDescription)
+            logger.error("failed to retire previous Coder VPN configuration: \(error.localizedDescription)")
         }
+        neState = .unconfigured
+        tunnelState = .disabled
     }
 
-    func startTunnel() async {
-        let tm: NETunnelProviderManager
+    func startTunnel(proto: NETunnelProviderProtocol) async {
         do {
-            tm = try await getTunnelManager()
-        } catch {
-            logger.error("get tunnel: \(error)")
-            neState = .failed("Failed to get VPN configuration: \(error.description)")
-            return
-        }
-        do {
+            let tm = try await getTunnelManager(proto: proto)
+            guard systemVPNRequested, matchesAccount(proto) else { return }
+            if let connection = tm.connection as? NETunnelProviderSession,
+               connection.status == .connected || connection.status == .connecting || connection.status == .reasserting
+            {
+                vpnDidUpdate(connection)
+                return
+            }
             try tm.connection.startVPNTunnel()
+            neState = .enabled
+            logger.debug("started tunnel")
         } catch {
             logger.error("start tunnel: \(error)")
             neState = .failed("Failed to start VPN tunnel: \(error.localizedDescription)")
-            return
+            tunnelState = .disabled
         }
-        logger.debug("started tunnel")
-        neState = .enabled
     }
 
-    func stopTunnel() async {
-        do {
-            let tm = try await getTunnelManager()
+    func stopTunnel(proto: NETunnelProviderProtocol) async {
+        if let tm = try? await getTunnelManager(proto: proto),
+           tm.connection.status != .disconnected, tm.connection.status != .invalid
+        {
+            tunnelState = .disconnecting
             tm.connection.stopVPNTunnel()
-        } catch {
-            logger.error("stop tunnel: \(error)")
-            neState = .failed("Failed to stop VPN tunnel: \(error.localizedDescription)")
-            return
+            logger.debug("stopped tunnel")
+        } else {
+            tunnelState = .disabled
         }
-        logger.debug("stopped tunnel")
         neState = .disabled
     }
 
@@ -182,18 +181,19 @@ extension CoderVPNService {
     }
 
     @discardableResult
-    private func getTunnelManager() async throws(VPNServiceError) -> NETunnelProviderManager {
-        var tunnels: [NETunnelProviderManager] = []
+    private func getTunnelManager(
+        proto: NETunnelProviderProtocol
+    ) async throws(VPNServiceError) -> NETunnelProviderManager {
         do {
-            tunnels = try await NETunnelProviderManager.loadAllFromPreferences().filter(ownsTunnel)
-            logger.debug("loaded \(tunnels.count) tunnel(s)")
+            let tunnels = try await NETunnelProviderManager.loadAllFromPreferences().filter(ownsTunnel)
+            if let matching = tunnels.first(where: {
+                VPNProfileMigration.canReuse(saved: $0.protocolConfiguration as? NETunnelProviderProtocol,
+                                             requested: proto)
+            }) { return matching }
         } catch {
             throw .internalError("couldn't load tunnels: \(error)")
         }
-        if tunnels.isEmpty {
-            throw .internalError("no tunnels found")
-        }
-        return tunnels.first!
+        throw .internalError("No Coder VPN profile for this account.")
     }
 }
 

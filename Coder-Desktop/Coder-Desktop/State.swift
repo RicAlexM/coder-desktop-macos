@@ -52,6 +52,7 @@ class AppState: ObservableObject {
 
     @Published var useLiteralHeaders: Bool = UserDefaults.standard.bool(forKey: Keys.useLiteralHeaders) {
         didSet {
+            refreshClientHeaders()
             reconfigure()
             guard persistent else { return }
             UserDefaults.standard.set(useLiteralHeaders, forKey: Keys.useLiteralHeaders)
@@ -60,6 +61,7 @@ class AppState: ObservableObject {
 
     @Published var literalHeaders: [LiteralHeader] {
         didSet {
+            refreshClientHeaders()
             reconfigure()
             guard persistent else { return }
             try? UserDefaults.standard.set(JSONEncoder().encode(literalHeaders), forKey: Keys.literalHeaders)
@@ -128,6 +130,13 @@ class AppState: ObservableObject {
     private let persistent: Bool
 
     private let onChange: ((NETunnelProviderProtocol?) -> Void)?
+
+    private func refreshClientHeaders() {
+        guard let baseAccessURL, let sessionToken, hasSession else { return }
+        client = Client(url: baseAccessURL, token: sessionToken,
+                        headers: useLiteralHeaders ? literalHeaders.map { $0.toSDKHeader() } : [])
+        Task { await refreshDeploymentConfig() }
+    }
 
     /// reconfigure must be called when any property used to configure the VPN changes
     func reconfigure() {
@@ -216,19 +225,15 @@ class AppState: ObservableObject {
     }
 
     func handleTokenExpiry() async {
-        if hasSession {
-            do {
-                _ = try await client!.user("me")
-            } catch let SDKError.api(apiErr) {
-                // Expired token
-                if apiErr.statusCode == 401 {
-                    clearSession()
-                }
-            } catch {
-                // Some other failure, we'll show an error if they try and do something
-                logger.error("failed to check token validity: \(error)")
-                return
+        guard hasSession, let client, let token = sessionToken, let deployment = baseAccessURL else { return }
+        do {
+            _ = try await client.user("me")
+        } catch let SDKError.api(error) {
+            if error.statusCode == 401, sessionToken == token, baseAccessURL == deployment {
+                clearSession()
             }
+        } catch {
+            logger.error("failed to check token validity: \(error)")
         }
     }
 

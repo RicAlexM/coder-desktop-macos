@@ -62,8 +62,9 @@ extension CoderVPNService: SystemExtensionAsyncRecorder {
         if state == .installed {
             // system extension was successfully installed, so we don't need the delegate any more
             systemExtnDelegate = nil
-            onSystemExtensionInstalled?()
+            if systemVPNRequested { await startSystemVPN() }
         }
+        if case .failed = state { systemExtnDelegate = nil }
         if state == .uninstalled {
             // System extension was deleted, and the VPN configurations go with it
             neState = .unconfigured
@@ -71,6 +72,7 @@ extension CoderVPNService: SystemExtensionAsyncRecorder {
     }
 
     func installSystemExtension() {
+        guard systemExtnDelegate == nil || sysExtnState != .uninstalled else { return }
         systemExtnDelegate = SystemExtensionDelegate(asyncDelegate: self)
         systemExtnDelegate!.installSystemExtension()
     }
