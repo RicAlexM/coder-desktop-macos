@@ -7,18 +7,18 @@ function run(argv) {
     const expectedExecutable = argv[1]
     const expectedBundleID = argv[2]
     if (!Number.isInteger(pid) || pid <= 0) {
-        throw Error("Invalid Coder Desktop process identifier.")
+        throw new Error("Invalid Coder Desktop process identifier.")
     }
     const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid)
     if (app.isNil()) {
-        throw Error("Coder Desktop is unavailable in this login context.")
+        throw new Error("Coder Desktop is unavailable in this login context.")
     }
     const executable = ObjC.unwrap(app.executableURL.path)
     const bundleID = ObjC.unwrap(app.bundleIdentifier)
     if (executable !== expectedExecutable || bundleID !== expectedBundleID) {
-        throw Error("Coder Desktop process identity changed.")
+        throw new Error("Coder Desktop process identity changed.")
     }
     if (!app.terminate && !app.terminated) {
-        throw Error("Could not request a normal Coder Desktop quit.")
+        throw new Error("Could not request a normal Coder Desktop quit.")
     }
 }
