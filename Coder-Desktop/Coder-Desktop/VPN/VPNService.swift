@@ -136,6 +136,7 @@ final class CoderVPNService: NSObject, VPNService {
     var onAccountConnected: ((URL, UUID) async -> Void)?
     var onAccountDisconnected: (() async -> Void)?
     var onSystemExtensionInstalled: (() -> Void)?
+    var onRestoredVPNConnection: ((NETunnelProviderSession) -> Void)?
     private var configurationTask: Task<Void, Never>?
     @Published private(set) var configurationInProgress = false
     var onFailure: ((VPNServiceError) -> Void)?

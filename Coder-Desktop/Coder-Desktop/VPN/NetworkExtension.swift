@@ -41,6 +41,14 @@ extension CoderVPNService {
             }
             neState = .disabled
             serverAddress = tm.protocolConfiguration?.serverAddress
+            if let proto,
+               VPNProfileMigration.canReuse(saved: tm.protocolConfiguration as? NETunnelProviderProtocol,
+                                            requested: proto),
+               let connection = tm.connection as? NETunnelProviderSession, connection.status == .connected
+            {
+                vpnDidUpdate(connection)
+                onRestoredVPNConnection?(connection)
+            }
         } catch {
             neState = .unconfigured
             if let proto {

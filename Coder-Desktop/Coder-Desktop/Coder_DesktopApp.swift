@@ -197,6 +197,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSWorkspace.sessionDidBecomeActiveNotification,
             object: nil
         )
+        vpn.onRestoredVPNConnection = { [weak self] connection in self?.menuBar?.vpnDidUpdate(connection) }
         vpn.onSystemExtensionInstalled = { [weak vpn, weak state] in
             guard let vpn, let state else { return }
             vpn.restoreNetworkExtensionConfiguration(proto: state.tunnelProviderProtocol())
