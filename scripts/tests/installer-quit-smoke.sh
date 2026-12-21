@@ -74,14 +74,25 @@ if /usr/bin/osascript -l JavaScript "$root/scripts/fork-release/quit-coder-clien
 fi
 [[ ! -f "$probe/quit" ]]
 
-# Exercise the privileged installer's actual user-session handoff.
-sudo -n /bin/bash -c '
-    set -euo pipefail
-    APP="$1"
-    LEGACY="$1.legacy"
-    source "$2"
-    request_coder_client_quit "$3"
-' quit-smoke "$app" "$root/scripts/fork-release/wait-for-coder-shutdown.sh" "$pid"
+# Execute the quit request inside a real PackageKit preinstall script. A
+# regular sudo invocation does not reproduce the installer's execution context.
+mkdir "$probe/package-scripts"
+cp "$root/scripts/fork-release/"{wait-for-coder-shutdown.sh,quit-coder-client.js} "$probe/package-scripts/"
+printf '%s\n' "$app" > "$probe/package-scripts/probe-app"
+printf '%s\n' "$pid" > "$probe/package-scripts/probe-pid"
+cat > "$probe/package-scripts/preinstall" <<'PREINSTALL'
+#!/bin/bash
+set -euo pipefail
+script_dir="$(dirname "$0")"
+APP="$(cat "$script_dir/probe-app")"
+LEGACY="$APP.legacy"
+source "$script_dir/wait-for-coder-shutdown.sh"
+request_coder_client_quit "$(cat "$script_dir/probe-pid")"
+PREINSTALL
+chmod 755 "$probe/package-scripts/preinstall"
+pkgbuild --nopayload --scripts "$probe/package-scripts" \
+    --identifier dev.ricalexm.coderdesktop.quit-probe --version 1 "$probe/QuitProbe.pkg"
+sudo -n /usr/sbin/installer -pkg "$probe/QuitProbe.pkg" -target / -verboseR
 for attempt in {1..50}; do
     if [[ -f "$probe/quit" && "$(ps -p "$pid" -o comm= 2>/dev/null || true)" != "$executable" ]]; then
         break
@@ -90,4 +101,4 @@ for attempt in {1..50}; do
 done
 [[ "$(cat "$probe/quit")" == graceful ]]
 [[ "$(ps -p "$pid" -o comm= 2>/dev/null || true)" != "$executable" ]]
-echo "Installer requested a normal quit in the target user's login session."
+echo "PackageKit requested a normal quit in the target user's login session."

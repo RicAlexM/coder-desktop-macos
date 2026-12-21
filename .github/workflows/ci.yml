@@ -56,6 +56,11 @@ jobs:
           sysctl hw.ncpu hw.memsize
           df -h "$RUNNER_TEMP"
 
+      - name: Verify PackageKit normal quit in the user's login session
+        if: github.repository == 'RicAlexM/coder-desktop-macos' && github.event_name != 'pull_request'
+        timeout-minutes: 3
+        run: bash scripts/tests/installer-quit-smoke.sh
+
       - name: Generate native Xcode project
         run: make
 
@@ -136,11 +141,6 @@ jobs:
           CODER_TEST_FOREIGN_PEER: '1'
           CGO_ENABLED: '0'
         run: go -C Coder-Desktop/AccountTransport test -mod=readonly ./...
-
-      - name: Verify installer normal quit in the user's login session
-        if: ${{ !cancelled() && steps.native-build.conclusion == 'success' && github.repository == 'RicAlexM/coder-desktop-macos' && github.event_name != 'pull_request' }}
-        timeout-minutes: 3
-        run: bash scripts/tests/installer-quit-smoke.sh
 
       # The tests need all first-party products, so prepare the reusable dependency cache after execution.
       - name: Remove app and test products before caching

@@ -28,27 +28,56 @@ coder_client_running() {
     [[ -n "$(coder_client_pids)" ]]
 }
 
+# Let launchd start the quit request with the GUI session's own credentials.
+# PackageKit does not reliably permit sudo to switch credentials inside this
+# session. Only a temporary, root-owned job with fixed arguments is loaded.
+request_quit_in_gui_session() (
+    local uid="$1" pid="$2" executable="$3" bundle_id="$4" script="$5"
+    local directory plist label service loaded=false argument attempt
+    directory=$(/usr/bin/mktemp -d /private/tmp/coder-installer-quit.XXXXXXXX) || return 1
+    plist="$directory/quit.plist"
+    label="dev.ricalexm.coderdesktop.${directory##*/}"
+    service="gui/$uid/$label"
+    trap 'if [[ "$loaded" == true ]]; then /bin/launchctl bootout "$service" >/dev/null 2>&1 || true; fi; /bin/rm -f "$plist"; /bin/rmdir "$directory"' EXIT
+    /bin/chmod 755 "$directory" || return 1
+    /usr/bin/plutil -create xml1 "$plist" || return 1
+    /usr/bin/plutil -insert Label -string "$label" "$plist" || return 1
+    /usr/bin/plutil -insert ProgramArguments -array "$plist" || return 1
+    for argument in /usr/bin/osascript -l JavaScript -e "$script" "$pid" "$executable" "$bundle_id"; do
+        /usr/bin/plutil -insert ProgramArguments -string "$argument" -append "$plist" || return 1
+    done
+    /usr/bin/plutil -insert RunAtLoad -bool true "$plist" || return 1
+    /bin/chmod 644 "$plist" || return 1
+    /bin/launchctl bootstrap "gui/$uid" "$plist" || return 1
+    loaded=true
+    for attempt in {1..30}; do
+        if ! coder_client_executable "$pid" >/dev/null; then return 0; fi
+        sleep 1
+    done
+    return 1
+)
+
 request_coder_client_quit() {
     local pid="$1" executable uid bundle bundle_id script
     executable=$(coder_client_executable "$pid") || return 0
     uid=$(/bin/ps -p "$pid" -o uid= 2>/dev/null | /usr/bin/tr -d '[:space:]') || return 0
-    [[ "$uid" =~ ^[0-9]+$ ]] || return 1
+    [[ "$uid" =~ ^[0-9]+$ && "$uid" != 0 ]] || return 1
     bundle="${executable%/Contents/MacOS/Coder Desktop}"
     bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist") || return 1
     [[ "$bundle_id" == dev.ricalexm.coderdesktop || "$bundle_id" == com.coder.Coder-Desktop ]] || return 1
     script=$(/bin/cat "$(dirname "${BASH_SOURCE[0]}")/quit-coder-client.js") || return 1
 
-    # Enter the exact running process's login bootstrap, including a background
-    # Jump Desktop session, and drop installer privileges before requesting Quit.
-    if /bin/launchctl bsexec "$pid" /usr/bin/sudo -n -H -u "#$uid" \
-        /usr/bin/osascript -l JavaScript -e "$script" "$pid" "$executable" "$bundle_id"; then
+    if request_quit_in_gui_session "$uid" "$pid" "$executable" "$bundle_id" "$script"; then
         return 0
     fi
-    # Some launchd versions reject bsexec from an installer. Retry using the
-    # user's bootstrap, still addressing only the verified process identifier.
+    # Fall back to the exact process's login bootstrap. The installer is
+    # already privileged, and no credential switching through sudo is needed.
     coder_client_executable "$pid" >/dev/null || return 0
-    /bin/launchctl asuser "$uid" /usr/bin/sudo -n -H -u "#$uid" \
-        /usr/bin/osascript -l JavaScript -e "$script" "$pid" "$executable" "$bundle_id"
+    if /bin/launchctl bsexec "$pid" /usr/bin/osascript -l JavaScript -e "$script" "$pid" "$executable" "$bundle_id"; then
+        return 0
+    fi
+    coder_client_executable "$pid" >/dev/null || return 0
+    /bin/launchctl asuser "$uid" /usr/bin/osascript -l JavaScript -e "$script" "$pid" "$executable" "$bundle_id"
 }
 
 request_coder_clients_quit() {
