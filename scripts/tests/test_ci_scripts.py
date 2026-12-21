@@ -121,6 +121,34 @@ signal_coder_daemon() { touch stopped; }
         self.assertFalse((self.root / "stopped").exists())
 
 
+class ArchiveInputsTests(TemporaryTest):
+    def test_reuse_allows_unit_test_changes_but_requires_unchanged_app_and_project(self):
+        def commit():
+            subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+            subprocess.run(["git", "-c", "user.name=Archive Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "fixture"], cwd=self.root, check=True)
+            return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        paths = [self.root / "Coder-Desktop" / target for target in (
+            "Coder-DesktopTests/Test.swift", "Coder-Desktop/App.swift", "project.yml",
+        )]
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("original")
+        baseline = commit()
+        paths[0].write_text("updated test")
+        test_only = commit()
+        with contextlib.chdir(self.root):
+            self.assertFalse(plan.archive_inputs_changed(baseline, test_only))
+            for path in paths[1:]:
+                path.write_text("updated build input")
+                changed = commit()
+                self.assertTrue(plan.archive_inputs_changed(test_only, changed))
+                path.write_text("original")
+                commit()
+
+
 class AppcastTests(TemporaryTest):
     def test_feed_contains_version_and_signed_https_installer(self):
         pkg = self.root / "Coder-Desktop-Fork-v0.8.6-rev.1.pkg"

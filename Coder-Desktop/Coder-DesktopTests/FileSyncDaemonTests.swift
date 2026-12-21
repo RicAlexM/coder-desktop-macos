@@ -266,4 +266,31 @@ class FileSyncDaemonTests {
         // Daemon 2 should have killed daemon 1, causing it to fail
         #expect(daemon1.state.isFailed)
     }
+
+    /// Mutagen can begin a scan between the test's observation and the
+    /// migration's fresh session snapshot. Retry only the transient preflight.
+    func stageWhenWatching(_ stage: () async throws -> Void) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while true {
+            do {
+                try await stage()
+                return
+            } catch let error as DaemonError {
+                guard case let .sessionUpdateFailure(message) = error,
+                      message == "Wait for scanning to finish and resolve any conflicts before applying rules.",
+                      ContinuousClock.now < deadline, !Task.isCancelled
+                else { throw error }
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    func expectMigrationRejection(containing message: String, _ stage: () async throws -> Void) async {
+        do {
+            try await stageWhenWatching(stage)
+            Issue.record("Migration unexpectedly passed")
+        } catch {
+            #expect(error.localizedDescription.contains(message))
+        }
+    }
 }

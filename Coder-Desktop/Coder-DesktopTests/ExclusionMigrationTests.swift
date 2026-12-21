@@ -47,8 +47,10 @@ extension FileSyncDaemonTests {
                                                      syncsVCSMetadata: syncsVCS)
         }
         #expect(daemon.sessionState.first?.id == original.id)
-        try await daemon.stageExclusionMigration(id: original.id, expectedPatterns: originalRules,
-                                                 patterns: newRules, syncsVCSMetadata: syncsVCS)
+        try await stageWhenWatching {
+            try await daemon.stageExclusionMigration(id: original.id, expectedPatterns: originalRules,
+                                                     patterns: newRules, syncsVCSMetadata: syncsVCS)
+        }
         let staged = try #require(daemon.sessionState.first)
         #expect(daemon.sessionState.count == 1)
         #expect(staged.id != original.id)
@@ -85,9 +87,7 @@ extension FileSyncDaemonTests {
     @Test
     func migrationAllowsScanProblemsCoveredByNewRules() async throws {
         let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)
-        let alpha = mutagenAlphaDirectory
-        let beta = mutagenBetaDirectory
-        let paths = [alpha, beta].map { $0.appending(path: ".codex/tmp/absolute-link") }
+        let paths = [mutagenAlphaDirectory, mutagenBetaDirectory].map { $0.appending(path: ".codex/tmp/absolute-link") }
         let target = tempDir.appending(path: "outside").path()
         for path in paths {
             try FileManager.default.createDirectory(
@@ -96,8 +96,8 @@ extension FileSyncDaemonTests {
             try FileManager.default.createSymbolicLink(atPath: path.path(), withDestinationPath: target)
         }
         try await daemon.createSession(arg: .init(
-            alpha: .init(path: alpha.path(), protocolKind: .local),
-            beta: .init(path: beta.path(), protocolKind: .local)
+            alpha: .init(path: mutagenAlphaDirectory.path(), protocolKind: .local),
+            beta: .init(path: mutagenBetaDirectory.path(), protocolKind: .local)
         ))
         #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
             await daemon.refreshSessions()
@@ -108,15 +108,17 @@ extension FileSyncDaemonTests {
             }
         })
         let original = try #require(daemon.sessionState.first)
-        await #expect(throws: DaemonError.self) {
+        await expectMigrationRejection(containing: "Resolve the sync problem or exclude its path") {
             try await daemon.stageExclusionMigration(
                 id: original.id, expectedPatterns: [], patterns: ["/.cache"], syncsVCSMetadata: false
             )
         }
         #expect(daemon.sessionState.map(\.id) == [original.id])
-        try await daemon.stageExclusionMigration(
-            id: original.id, expectedPatterns: [], patterns: ["/.*", "!/.git"], syncsVCSMetadata: false
-        )
+        try await stageWhenWatching {
+            try await daemon.stageExclusionMigration(
+                id: original.id, expectedPatterns: [], patterns: ["/.*", "!/.git"], syncsVCSMetadata: false
+            )
+        }
         let staged = try #require(daemon.sessionState.first)
         #expect(daemon.sessionState.count == 1)
         #expect(!staged.rawSession.paused)
@@ -208,32 +210,19 @@ extension FileSyncDaemonTests {
         })
         let original = try #require(daemon.sessionState.first)
         let rules = ["/.*", "!/.git"]
-        // The deliberately unwritable endpoint can start a new scan between
-        // our observation above and the migration's own fresh session snapshot.
-        // Retry only that transient state and assert the specific consent error.
-        func stageWhenWatching(allowUnlisted: Bool) async -> String? {
-            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-            while true {
-                do {
-                    try await daemon.stageExclusionMigration(
-                        id: original.id, expectedPatterns: [], patterns: rules,
-                        syncsVCSMetadata: false, allowUnlistedProblems: allowUnlisted
-                    )
-                    return nil
-                } catch {
-                    let message = error.localizedDescription
-                    guard message == "Wait for scanning to finish and resolve any conflicts before applying rules.",
-                          ContinuousClock.now < deadline, !Task.isCancelled
-                    else { return message }
-                }
-                try? await Task.sleep(for: .milliseconds(50))
-            }
+        await expectMigrationRejection(containing: "additional unlisted sync problems") {
+            try await daemon.stageExclusionMigration(
+                id: original.id, expectedPatterns: [], patterns: rules,
+                syncsVCSMetadata: false, allowUnlistedProblems: false
+            )
         }
-        let rejected = await stageWhenWatching(allowUnlisted: false)
-        #expect(rejected?.contains("additional unlisted sync problems") == true)
         #expect(daemon.sessionState.first?.id == original.id)
-        let migrationError = await stageWhenWatching(allowUnlisted: true)
-        try #require(migrationError == nil)
+        try await stageWhenWatching {
+            try await daemon.stageExclusionMigration(
+                id: original.id, expectedPatterns: [], patterns: rules,
+                syncsVCSMetadata: false, allowUnlistedProblems: true
+            )
+        }
         let replacement = try #require(daemon.sessionState.first)
         #expect(replacement.id != original.id)
         #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in

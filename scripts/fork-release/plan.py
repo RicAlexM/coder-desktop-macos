@@ -68,6 +68,15 @@ def choose(upstream, fork, tags, manual):
     return parent, revision, tag
 
 
+def archive_inputs_changed(source, current_commit):
+    build_inputs = [
+        "Coder-Desktop", "Makefile", "mise.toml", "mise.lock", "scripts/build.sh",
+        "scripts/version.sh", "scripts/fork-release/configure.py",
+        ":(exclude,glob)Coder-Desktop/Coder-DesktopTests/**",
+    ]
+    return subprocess.run(["git", "diff", "--quiet", source, current_commit, "--", *build_inputs]).returncode != 0
+
+
 def recovery_commit(run_id, current_commit):
     """Only reuse this repository's own successful, verified release build."""
     if not re.fullmatch(r"[1-9]\d*", run_id, flags=re.ASCII):
@@ -80,13 +89,10 @@ def recovery_commit(run_id, current_commit):
     source = run["head_sha"]
     if subprocess.run(["git", "merge-base", "--is-ancestor", source, current_commit]).returncode:
         raise ValueError("Recovery commit is not in fork main history")
-    # A signing-only repair may change the workflow or signing scripts, never
-    # the application and build inputs that produced the reusable artifact.
-    build_inputs = [
-        "Coder-Desktop", "Makefile", "mise.toml", "mise.lock", "scripts/build.sh",
-        "scripts/version.sh", "scripts/fork-release/configure.py",
-    ]
-    if subprocess.run(["git", "diff", "--quiet", source, current_commit, "--", *build_inputs]).returncode:
+    # A signing-only repair can also update unit tests, which are compiled in
+    # CI but are not part of the archived application. The project definition
+    # and all application/build inputs must remain identical.
+    if archive_inputs_changed(source, current_commit):
         raise ValueError("Application or build inputs changed; rebuild the release")
     jobs = json.loads(command("gh", "api", f"repos/{FORK}/actions/runs/{run_id}/jobs?per_page=100"))["jobs"]
     successful = {job["name"] for job in jobs if job["conclusion"] == "success"}
