@@ -127,7 +127,7 @@ jobs:
             test-without-building
 
       - name: Verify headless network routing and DNS cleanup
-        if: github.repository == 'RicAlexM/coder-desktop-macos' && github.event_name != 'pull_request'
+        if: ${{ !cancelled() && steps.native-build.conclusion == 'success' && github.repository == 'RicAlexM/coder-desktop-macos' && github.event_name != 'pull_request' }}
         timeout-minutes: 3
         run: bash scripts/tests/headless-network-smoke.sh "$RUNNER_TEMP/test-deriveddata/Build/Products/Debug" "$RUNNER_TEMP/swift-packages"
 

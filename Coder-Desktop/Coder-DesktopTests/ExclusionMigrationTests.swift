@@ -208,13 +208,34 @@ extension FileSyncDaemonTests {
         })
         let original = try #require(daemon.sessionState.first)
         let rules = ["/.*", "!/.git"]
-        await #expect(throws: DaemonError.self) {
-            try await daemon.stageExclusionMigration(id: original.id, expectedPatterns: [], patterns: rules,
-                                                     syncsVCSMetadata: false)
+        // The deliberately unwritable endpoint can start a new scan between
+        // our observation above and the migration's own fresh session snapshot.
+        // Retry only that transient state and assert the specific consent error.
+        func stageWhenWatching(allowUnlisted: Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+            while true {
+                do {
+                    try await daemon.stageExclusionMigration(
+                        id: original.id, expectedPatterns: [], patterns: rules,
+                        syncsVCSMetadata: false, allowUnlistedProblems: allowUnlisted
+                    )
+                    return
+                } catch let DaemonError.sessionUpdateFailure(message)
+                    where message == "Wait for scanning to finish and resolve any conflicts before applying rules." &&
+                    ContinuousClock.now < deadline
+                {
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+            }
+        }
+        do {
+            try await stageWhenWatching(allowUnlisted: false)
+            Issue.record("Migration accepted unlisted problems without confirmation.")
+        } catch let DaemonError.sessionUpdateFailure(message) {
+            #expect(message.contains("additional unlisted sync problems"))
         }
         #expect(daemon.sessionState.first?.id == original.id)
-        try await daemon.stageExclusionMigration(id: original.id, expectedPatterns: [], patterns: rules,
-                                                 syncsVCSMetadata: false, allowUnlistedProblems: true)
+        try await stageWhenWatching(allowUnlisted: true)
         let replacement = try #require(daemon.sessionState.first)
         #expect(replacement.id != original.id)
         #expect(await eventually(timeout: .seconds(15), interval: .milliseconds(200)) { @MainActor in
