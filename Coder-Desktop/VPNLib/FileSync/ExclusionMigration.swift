@@ -105,14 +105,20 @@ public extension MutagenDaemon {
     internal static func checkExclusionMigrationProblems(
         _ errors: [FileSyncError], patterns: [ExclusionPattern], allowUnlistedProblems: Bool
     ) throws(DaemonError) {
+        var uncoveredPaths = Set<String>()
         for error in errors {
             switch error {
             case let .problem(_, _, path, _):
                 // The replacement starts with a fresh two-way-safe baseline.
                 // Covered scan and transition paths will be ignored on both endpoints.
                 guard ExclusionPattern.excludesProblemPath(path, using: patterns) else {
-                    throw .sessionUpdateFailure("Resolve the sync problem or exclude its path before applying rules. " +
-                        (path.isEmpty ? error.description : "Affected path: " + path))
+                    guard !path.isEmpty else {
+                        throw .sessionUpdateFailure(
+                            "Resolve the sync problem before applying rules. " + error.description
+                        )
+                    }
+                    uncoveredPaths.insert(path)
+                    continue
                 }
             case .generic:
                 throw .sessionUpdateFailure("Resolve the sync problem before applying rules. " + error.description)
@@ -120,6 +126,15 @@ public extension MutagenDaemon {
                 continue
             }
         }
+        if !uncoveredPaths.isEmpty {
+            throw .uncoveredExclusionProblems(paths: uncoveredPaths.sorted())
+        }
+        try checkUnlistedProblems(errors, allowUnlistedProblems: allowUnlistedProblems)
+    }
+
+    private static func checkUnlistedProblems(
+        _ errors: [FileSyncError], allowUnlistedProblems: Bool
+    ) throws(DaemonError) {
         for error in errors {
             guard case let .excludedProblems(endpoint, type, count) = error, count > 0 else { continue }
             let hasListedProblems = errors.contains { listed in

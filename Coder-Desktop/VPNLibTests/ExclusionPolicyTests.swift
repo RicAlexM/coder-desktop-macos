@@ -318,3 +318,54 @@ extension ExclusionPolicyTests {
         #expect(!ExclusionPattern.excludesProblemPath("repo/node_modules/link", using: tree))
     }
 }
+
+struct ExclusionPresetSuggestionTests {
+    @Test
+    func suggestsInfraPresetForNestedProviderProblems() throws {
+        let catalogue = try ExclusionCatalogue.load()
+        let policy = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: [ExclusionCatalogue.homeHiddenGroupID],
+            disabledPresetPatterns: [".terragrunt-stack"], customPatterns: [".custom-cache"]
+        )
+        let paths = [
+            "apisix/.terraform/providers/registry.opentofu.org/hashicorp/vault/5.10.1/linux_amd64",
+            "vault-proxy/.terraform/providers/provider",
+            "project/.git/objects/link",
+        ]
+        let suggestion = try #require(policy.suggestPresets(for: paths, catalogue: catalogue, homeRootConfirmed: true))
+        #expect(suggestion.presetTitles == ["Infra Generated"])
+        #expect(suggestion.coveredPaths == Array(paths.prefix(2)))
+        #expect(suggestion.policy.selectedGroupIDs.contains("infra_generated"))
+        #expect(suggestion.policy.disabledPresetPatterns == policy.disabledPresetPatterns)
+        #expect(suggestion.policy.customPatterns == policy.customPatterns)
+        #expect(suggestion.policy.workspaceReclaim == policy.workspaceReclaim)
+        #expect(!policy.selectedGroupIDs.contains("infra_generated"))
+    }
+
+    @Test
+    func suggestsApplicablePresetsAndRespectsCustomExceptions() throws {
+        let catalogue = try ExclusionCatalogue.load()
+        let homePath = ".local/share/opencode/opencode.db-shm"
+        let treePath = "project/.terraform/provider"
+        let policy = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: ["infra_generated"],
+            disabledPresetPatterns: [".terraform", ".terragrunt-stack"], customPatterns: []
+        )
+        let paths = [homePath, treePath]
+        let tree = try #require(policy.suggestPresets(for: paths, catalogue: catalogue, homeRootConfirmed: false))
+        #expect(tree.presetTitles == ["Infra Generated"])
+        #expect(tree.coveredPaths == [treePath])
+        #expect(tree.policy.disabledPresetPatterns == [".terragrunt-stack"])
+        let home = try #require(policy.suggestPresets(for: paths, catalogue: catalogue, homeRootConfirmed: true))
+        #expect(home.presetTitles == ["AI Tool State", "Infra Generated"])
+        #expect(home.coveredPaths == paths)
+        let exceptions = try ExclusionPolicy.resolve(
+            catalogue: catalogue, selectedGroupIDs: [], disabledPresetPatterns: [],
+            customPatterns: ["!**/.terraform/provider"]
+        )
+        #expect(exceptions.suggestPresets(
+            for: [treePath, "project/.env", "project/.git/objects/link"],
+            catalogue: catalogue, homeRootConfirmed: true
+        ) == nil)
+    }
+}

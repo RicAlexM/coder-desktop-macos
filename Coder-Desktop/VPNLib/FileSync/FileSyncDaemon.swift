@@ -364,6 +364,7 @@ public enum DaemonError: LocalizedError {
     case grpcFailure(Error)
     case invalidGrpcResponse(String)
     case sessionUpdateFailure(String)
+    case uncoveredExclusionProblems(paths: [String])
     case unexpectedStreamClosure
 
     public var description: String {
@@ -382,6 +383,10 @@ public enum DaemonError: LocalizedError {
             "Invalid gRPC response: \(response)"
         case let .sessionUpdateFailure(message):
             message
+        case let .uncoveredExclusionProblems(paths):
+            "Resolve the sync problems or exclude their paths before applying rules.\n\n" +
+                paths.prefix(3).joined(separator: "\n") +
+                (paths.count > 3 ? "\n…and \(paths.count - 3) more affected paths." : "")
         case .unexpectedStreamClosure:
             "Unexpected stream closure"
         }

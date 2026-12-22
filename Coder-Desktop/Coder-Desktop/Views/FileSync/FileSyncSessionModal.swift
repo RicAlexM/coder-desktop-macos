@@ -25,6 +25,8 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     @State private var reviewedExclusionPolicy: ExclusionPolicy?
     @State private var reviewedHomeConfirmed: Bool?
     @State private var reviewingExclusions = false
+    @State private var exclusionSuggestion: ExclusionPresetSuggestion?
+    @State private var suggestedExclusionPolicy: ExclusionPolicy?
     @State private var migrationConfirmation = false
     @State private var migrationApproved = false
     @State private var migrationHasUnlistedProblems = false
@@ -166,11 +168,21 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                     "exclusions may still appear after the sync resumes."
                     : ""))
         }
-        .alert("Error", isPresented: Binding(
+        .alert(exclusionSuggestion == nil ? "Error" : "Suggested exclusions", isPresented: Binding(
             get: { createError != nil },
             set: { if !$0 { createError = nil } }
-        )) {} message: {
-            Text(createError?.description ?? "An unknown error occurred.")
+        )) {
+            if let suggestion = exclusionSuggestion {
+                Button("Review suggested presets") {
+                    suggestedExclusionPolicy = suggestion.policy
+                    reviewingExclusions = true
+                }
+                Button("Cancel", role: .cancel) {}
+            } else {
+                Button("OK", role: .cancel) {}
+            }
+        } message: {
+            Text(submitErrorMessage)
         }
         .alert("Git metadata check failed", isPresented: Binding(
             get: { metadataCheckError != nil },
@@ -189,9 +201,9 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                 enableWithConflicts: { metadataReview = nil; Task { await submit(skipMetadataCheck: true) } }
             )
         }
-        .sheet(isPresented: $reviewingExclusions) {
+        .sheet(isPresented: $reviewingExclusions, onDismiss: { suggestedExclusionPolicy = nil }, content: {
             ExclusionPolicyEditor(
-                policy: reviewedExclusionPolicy ?? exclusionPolicy,
+                policy: suggestedExclusionPolicy ?? reviewedExclusionPolicy ?? exclusionPolicy,
                 destination: .folder(.init(
                     localPath: localPath, remotePath: remotePath,
                     workspaceName: selectedAgent?.wsName ?? "Workspace",
@@ -205,12 +217,31 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                     }
                 ))
             )
-        }
+        })
         .sheet(isPresented: $pickingRemote) {
             FilePicker(host: remoteHostname!, outputAbsPath: $remotePath,
                        useAccountConnection: true)
                 .frame(width: 300, height: 400)
         }
+    }
+
+    private var submitErrorMessage: String {
+        let errorMessage = createError?.description ?? "An unknown error occurred."
+        guard let suggestion = exclusionSuggestion,
+              case let .uncoveredExclusionProblems(paths) = createError
+        else { return errorMessage }
+        let titles = suggestion.presetTitles.joined(separator: ", ")
+        return "Review \(titles) to exclude \(suggestion.coveredPaths.count) of \(paths.count) affected paths. " +
+            "Existing files are retained.\n\n" + errorMessage
+    }
+
+    private func suggestExclusions(for error: DaemonError) {
+        guard case let .uncoveredExclusionProblems(paths) = error,
+              let catalogue = try? ExclusionCatalogue.load()
+        else { return }
+        exclusionSuggestion = (reviewedExclusionPolicy ?? exclusionPolicy).suggestPresets(
+            for: paths, catalogue: catalogue, homeRootConfirmed: reviewedHomeConfirmed ?? hasPreviouslyConfirmedHome
+        )
     }
 
     private var hasPreviouslyConfirmedHome: Bool {
@@ -274,6 +305,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
     // swiftlint:disable:next function_body_length cyclomatic_complexity
     func submit(skipMetadataCheck: Bool = false) async {
         createError = nil
+        exclusionSuggestion = nil
         guard vpn.state == .connected, let remoteHostname, let agent = selectedAgent else { return }
         if needsExclusionReview {
             reviewingExclusions = true
@@ -344,6 +376,7 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
             }
         } catch {
             migrationApproved = false
+            suggestExclusions(for: error)
             createError = error
             return
         }

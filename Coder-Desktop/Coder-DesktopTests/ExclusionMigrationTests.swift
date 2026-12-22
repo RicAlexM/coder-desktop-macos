@@ -169,6 +169,23 @@ extension FileSyncDaemonTests {
     }
 
     @Test
+    func migrationReportsAllDistinctUncoveredPathsForSuggestions() throws {
+        let patterns = try ExclusionPattern.compile(["/.*", "!/.git"])
+        let first = "apisix/.terraform/providers/provider", second = "vault-proxy/.terraform/providers/provider"
+        let errors: [FileSyncError] = [
+            .problem(.beta, .scan, path: first, error: "absolute link"),
+            .problem(.alpha, .transition, path: first, error: "staging failed"),
+            .problem(.beta, .scan, path: second, error: "absolute link"),
+        ]
+        do {
+            try MutagenDaemon.checkExclusionMigrationProblems(errors, patterns: patterns, allowUnlistedProblems: true)
+            Issue.record("Expected uncovered paths")
+        } catch let .uncoveredExclusionProblems(paths) {
+            #expect(paths == [first, second])
+        } catch { Issue.record("Unexpected migration error: \(error)") }
+    }
+
+    @Test
     // swiftlint:disable:next function_body_length
     func migrationPreservesExcludedFilesWithTransitionAndTruncatedScanProblems() async throws {
         let daemon = MutagenDaemon(mutagenPath: mutagenBinary, mutagenDataDirectory: mutagenDataDirectory)

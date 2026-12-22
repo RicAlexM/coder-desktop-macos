@@ -184,6 +184,69 @@ public struct ExclusionPolicy: Codable, Equatable, Sendable {
     }
 }
 
+/// A draft for review in the folder editor. No preferences or sessions are changed.
+public struct ExclusionPresetSuggestion: Sendable {
+    public let policy: ExclusionPolicy
+    public let presetTitles: [String]
+    public let coveredPaths: [String]
+}
+
+public extension ExclusionPolicy {
+    func suggestPresets(
+        for paths: [String], catalogue: ExclusionCatalogue, homeRootConfirmed: Bool
+    ) -> ExclusionPresetSuggestion? {
+        let groups = catalogue.groups.filter {
+            $0.policy != .manual && ($0.scope == .tree || homeRootConfirmed)
+        }
+        // Offer more focused presets first, using the broad home rule only if necessary.
+        let candidates = groups.filter { $0.id != ExclusionCatalogue.homeHiddenGroupID } +
+            groups.filter { $0.id == ExclusionCatalogue.homeHiddenGroupID }
+        var draft = self
+        var titles: [String] = []
+        for path in paths where !draft.excludesProblem(path, homeRootConfirmed: homeRootConfirmed) {
+            for group in candidates {
+                guard let updated = draft.addingSuggestedPreset(
+                    group, for: path, catalogue: catalogue, homeRootConfirmed: homeRootConfirmed
+                ) else { continue }
+                draft = updated
+                if !titles.contains(group.title) { titles.append(group.title) }
+                break
+            }
+        }
+        guard !titles.isEmpty else { return nil }
+        let covered = paths.filter { draft.excludesProblem($0, homeRootConfirmed: homeRootConfirmed) }
+        return .init(policy: draft, presetTitles: titles, coveredPaths: covered)
+    }
+
+    private func excludesProblem(_ path: String, homeRootConfirmed: Bool) -> Bool {
+        guard let patterns = try? ExclusionPattern.compile(rules(homeRootConfirmed: homeRootConfirmed).map(\.pattern))
+        else { return false }
+        return ExclusionPattern.excludesProblemPath(path, using: patterns)
+    }
+
+    private func addingSuggestedPreset(
+        _ group: ExclusionCatalogue.Group, for path: String,
+        catalogue: ExclusionCatalogue, homeRootConfirmed: Bool
+    ) -> Self? {
+        guard let patterns = try? ExclusionPattern.compile(group.patterns),
+              ExclusionPattern.excludesProblemPath(path, using: patterns)
+        else { return nil }
+        // Keep unrelated disabled patterns, even within the proposed preset.
+        let matchingPatterns = patterns.filter {
+            ExclusionPattern.excludesProblemPath(path, using: [$0])
+        }.map(\.pattern)
+        guard let updated = try? Self.resolve(
+            catalogue: catalogue,
+            selectedGroupIDs: Set(selectedGroupIDs).union([group.id]),
+            disabledPresetPatterns: disabledPresetPatterns.subtracting(matchingPatterns),
+            customPatterns: customPatterns,
+            workspaceReclaimGroupIDs: Set(workspaceReclaim.groupIDs)
+        ), updated.excludesProblem(path, homeRootConfirmed: homeRootConfirmed)
+        else { return nil }
+        return updated
+    }
+}
+
 public struct ExclusionPreferences: Codable, Equatable, Sendable {
     public var global: ExclusionPolicy = .empty
     public var workspaceOverrides: [String: ExclusionPolicy] = [:]

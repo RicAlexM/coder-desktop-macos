@@ -11,6 +11,8 @@
   retires previous Coder VPN profiles once and preserves new profiles on later updates.
 - Start stopped workspaces directly from the menu bar and see the current
   workspace startup status while Coder provisions the workspace.
+- Suggest relevant exclusion presets when applying rules is blocked by known
+  Mutagen problem paths, with a direct path to the folder's exclusion preview.
 
 ## Fixes
 
