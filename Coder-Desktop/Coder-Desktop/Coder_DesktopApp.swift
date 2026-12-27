@@ -13,6 +13,10 @@ import VPNLib
 enum DesktopLauncher {
     @MainActor
     static func main() {
+        if let host = ProcessInfo.processInfo.environment["CODER_CONFIRM_SSH_HOST"] {
+            confirmSSHHost(host)
+            return
+        }
         #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--workspace-sync-review")
                 || Bundle.main.object(forInfoDictionaryKey: "CoderWorkspaceSyncReview") as? Bool == true
@@ -22,6 +26,25 @@ enum DesktopLauncher {
             }
         #endif
         DesktopApp.main()
+    }
+
+    /// OpenSSH starts a separate askpass process. Do not initialize the account or sync daemon here.
+    @MainActor
+    private static func confirmSSHHost(_ host: String) {
+        guard CommandLine.arguments.count == 2,
+              let fingerprint = WorkspaceHostKey.fingerprint(prompt: CommandLine.arguments[1], host: host)
+        else { exit(EXIT_FAILURE) }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let alert = NSAlert()
+        alert.messageText = "Trust the SSH key for \(host)?"
+        alert.informativeText = "Verify this fingerprint with your workspace administrator before continuing.\n\n" +
+            fingerprint + "\n\nOpenSSH will save the key and Coder Desktop will retry the Git metadata check."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Trust Key")
+        app.activate()
+        guard alert.runModal() == .alertSecondButtonReturn else { exit(EXIT_FAILURE) }
+        print(fingerprint)
     }
 }
 

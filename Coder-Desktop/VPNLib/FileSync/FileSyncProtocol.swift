@@ -81,6 +81,13 @@ public extension FileSyncDaemon {
     }
 
     func inspectGitMetadata(alpha: Endpoint, beta: Endpoint) async throws -> GitMetadataPreflight {
-        try await GitMetadataPreflight.inspect(alpha: alpha, beta: beta)
+        guard case let .ssh(host) = beta.protocolKind else {
+            return try await GitMetadataPreflight.inspect(alpha: alpha, beta: beta)
+        }
+        return try await WorkspaceHostKey.inspect(host: host) {
+            try await GitMetadataPreflight.inspect(alpha: alpha, beta: beta)
+        } enroll: {
+            try await WorkspaceHostKey.enroll(host: host)
+        }
     }
 }

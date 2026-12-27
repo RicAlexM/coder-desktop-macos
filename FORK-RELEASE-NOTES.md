@@ -16,6 +16,9 @@
 
 ## Fixes
 
+- When creating a sync with Git metadata, show the SSH fingerprint for an
+  unknown workspace host. After approval, retry the comparison with strict
+  host key checking. A changed key blocks setup.
 - Request a normal Coder Desktop quit in logged-in macOS sessions before
   replacing the app during an upgrade, including background remote sessions.
 - Clarify the option that allows removing excluded local copies whose content

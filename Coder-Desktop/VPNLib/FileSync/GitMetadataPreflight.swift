@@ -154,7 +154,11 @@ public struct GitMetadataPreflight: Identifiable, Sendable {
                        "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
                        "-o", "ConnectTimeout=10", "--", host, remote]
         }
-        return try await Subprocess.data(for: command, standardInput: script)
+        do {
+            return try await Subprocess.data(for: command, standardInput: script)
+        } catch let Subprocess.Error.nonZeroExit(255, _, _, message) where command.first == "/usr/bin/ssh" {
+            throw WorkspaceSSHFailure(reason: message)
+        }
     }
 
     private static func shellQuote(_ value: String) -> String {

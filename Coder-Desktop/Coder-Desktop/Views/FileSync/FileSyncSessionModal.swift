@@ -296,6 +296,9 @@ struct FileSyncSessionModal<VPN: VPNService, FS: FileSyncDaemon>: View {
                 return false
             }
             return true
+        } catch let failure as WorkspaceSSHFailure {
+            createError = .sessionUpdateFailure(failure.localizedDescription)
+            return false
         } catch {
             metadataCheckError = error.localizedDescription
             return false
