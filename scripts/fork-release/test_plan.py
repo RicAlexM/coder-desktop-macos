@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from plan import choose, previous_fork_tag
+from plan import build_version, choose, previous_fork_tag
 from release_notes import render
 
 
@@ -14,6 +14,13 @@ class ReleasePolicyTests(unittest.TestCase):
     def setUp(self):
         self.upstream = [release("v0.8.5"), release("v0.8.6")]
         self.fork = [release("v0.8.6-rev.1")]
+
+    def test_skip_signed_preview_build_for_sparkle(self):
+        self.assertEqual(build_version("v0.8.6", 4), "0.8.6.30004")
+        self.assertEqual(build_version("v0.8.6", 5), "0.8.6.30006")
+        self.assertEqual(build_version("v0.8.6", 6), "0.8.6.30007")
+        self.assertEqual(build_version("v0.8.7", 1), "0.8.7.30001")
+        self.assertEqual(build_version("v0.8.7", 5), "0.8.7.30005")
 
     def test_first_revision(self):
         self.assertEqual(choose(self.upstream, [], set(), False), ("v0.8.6", 1, "v0.8.6-rev.1"))

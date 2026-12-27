@@ -266,7 +266,9 @@ class FileSyncDaemonTests {
         // Daemon 2 should have killed daemon 1, causing it to fail
         #expect(daemon1.state.isFailed)
     }
+}
 
+extension FileSyncDaemonTests {
     /// Mutagen can begin a scan between the test's observation and the
     /// migration's fresh session snapshot. Retry only the transient preflight.
     func stageWhenWatching(_ stage: () async throws -> Void) async throws {
@@ -285,12 +287,26 @@ class FileSyncDaemonTests {
         }
     }
 
-    func expectMigrationRejection(containing message: String, _ stage: () async throws -> Void) async {
+    enum MigrationRejection {
+        case uncoveredPath(String)
+        case unlistedProblems
+    }
+
+    func expectMigrationRejection(_ expected: MigrationRejection, _ stage: () async throws -> Void) async {
         do {
             try await stageWhenWatching(stage)
             Issue.record("Migration unexpectedly passed")
         } catch {
-            #expect(error.localizedDescription.contains(message))
+            switch (expected, error as? DaemonError) {
+            case let (.uncoveredPath(path), .uncoveredExclusionProblems(paths)):
+                #expect(paths == [path])
+                let guidance = "Resolve the sync problems or exclude their paths before applying rules."
+                #expect(error.localizedDescription == "\(guidance)\n\n\(path)")
+            case (.unlistedProblems, .sessionUpdateFailure):
+                #expect(error.localizedDescription.contains("additional unlisted sync problems"))
+            default:
+                Issue.record("Unexpected migration error: \(error)")
+            }
         }
     }
 }

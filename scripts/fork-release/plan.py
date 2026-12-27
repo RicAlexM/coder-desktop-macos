@@ -68,10 +68,18 @@ def choose(upstream, fork, tags, manual):
     return parent, revision, tag
 
 
+def build_version(parent, revision):
+    # The signed v0.8.6-rev.5 preview already used 30005. Skip it for Sparkle upgrades.
+    number = 30000 + revision
+    if parent == "v0.8.6" and revision >= 5:
+        number += 1
+    return f"{parent[1:]}.{number}"
+
+
 def archive_inputs_changed(source, current_commit):
     build_inputs = [
         "Coder-Desktop", "Makefile", "mise.toml", "mise.lock", "scripts/build.sh",
-        "scripts/version.sh", "scripts/fork-release/configure.py",
+        "scripts/version.sh", "scripts/fork-release/configure.py", "scripts/fork-release/plan.py",
         ":(exclude,glob)Coder-Desktop/Coder-DesktopTests/**",
     ]
     return subprocess.run(["git", "diff", "--quiet", source, current_commit, "--", *build_inputs]).returncode != 0
@@ -167,7 +175,7 @@ def main():
         "archive_commit": archive_commit,
         "previous": previous_fork_tag(fork, tag), "upstream_commit": upstream_commit,
         "recovery_run": recovery_run, "replacement": str(bool(replacement)).lower(),
-        "version": tag[1:], "build": f"{parent[1:]}.{30000 + revision}",
+        "version": tag[1:], "build": build_version(parent, revision),
         "latest": str(parent == latest_parent).lower(),
     }
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:

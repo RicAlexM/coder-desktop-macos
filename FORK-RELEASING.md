@@ -2,6 +2,8 @@
 
 Releases on [RicAlexM/coder-desktop-macos](https://github.com/RicAlexM/coder-desktop-macos/releases) follow the upstream stable version with a fork-specific revision. For example, the first release based on upstream `v0.8.6` is `v0.8.6-rev.1`. Subsequent manually requested revisions increment the suffix. A new stable upstream release starts at revision 1.
 
+The signed rev.5 preview used build `0.8.6.30005`. The official `v0.8.6-rev.5` uses `0.8.6.30006` so Sparkle offers the update. Later revisions of 0.8.6 retain this offset. New upstream versions start at build suffix 30001.
+
 The Fork release workflow runs every six hours, after the scheduled upstream sync. It waits until the upstream release commit is an ancestor of fork main. Upstream merges involving workflow changes still require review through the existing sync process. The automatic schedule is activated with the repository variable `FORK_RELEASE_ENABLED=true`. To publish another revision on demand, run **Fork release** on main with **Publish the next revision** selected.
 
 A release is eligible for signing only when native CI, Swift and GitHub Actions CodeQL, SonarQube, Trivy, Gitleaks, OSV, Semgrep and credential validation have all passed for the exact source commit. The release workflow waits for existing checks and starts any missing workflows on main. It builds a universal macOS app in parallel, signs it and its components with Developer ID Application, signs the installer with Developer ID Installer, obtains and staples Apple's notarization tickets, and validates both signatures. It publishes the installer, checksums and signed Sparkle appcast after successful verification.

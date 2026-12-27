@@ -133,6 +133,7 @@ class ArchiveInputsTests(TemporaryTest):
         paths = [self.root / "Coder-Desktop" / target for target in (
             "Coder-DesktopTests/Test.swift", "Coder-Desktop/App.swift", "project.yml",
         )]
+        paths.append(self.root / "scripts" / "fork-release" / "plan.py")
         for path in paths:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("original")

@@ -108,7 +108,7 @@ extension FileSyncDaemonTests {
             }
         })
         let original = try #require(daemon.sessionState.first)
-        await expectMigrationRejection(containing: "Resolve the sync problem or exclude its path") {
+        await expectMigrationRejection(.uncoveredPath(".codex/tmp/absolute-link")) {
             try await daemon.stageExclusionMigration(
                 id: original.id, expectedPatterns: [], patterns: ["/.cache"], syncsVCSMetadata: false
             )
@@ -227,7 +227,7 @@ extension FileSyncDaemonTests {
         })
         let original = try #require(daemon.sessionState.first)
         let rules = ["/.*", "!/.git"]
-        await expectMigrationRejection(containing: "additional unlisted sync problems") {
+        await expectMigrationRejection(.unlistedProblems) {
             try await daemon.stageExclusionMigration(
                 id: original.id, expectedPatterns: [], patterns: rules,
                 syncsVCSMetadata: false, allowUnlistedProblems: false
