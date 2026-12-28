@@ -1,7 +1,9 @@
+import ServiceManagement
 import SwiftUI
 import VPNLib
 
 struct GeneralTab<VPN: VPNService>: View {
+    @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject var updater: UpdaterService
     var body: some View {
         Form {
@@ -29,6 +31,9 @@ struct GeneralTab<VPN: VPNService>: View {
             }
         }.formStyle(.grouped)
             .onAppear { LoginItemModel.shared.perform(.read) }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { LoginItemModel.shared.perform(.read) }
+            }
     }
 }
 
@@ -44,12 +49,15 @@ struct LoginItemSection: View {
                 ))
                 .disabled(loginItem.busy || status == .requiresApproval)
             } else {
-                LabeledContent("Launch at login", value: loginItem.busy ? "Checking…" : "Unavailable")
+                LabeledContent("Launch at login", value: loginItem.activity == .waiting ? "Checking…" : "Unavailable")
             }
             if let message = loginItem.message {
                 Text(message).foregroundStyle(.secondary)
-                if !loginItem.busy {
-                    Button("Check again") { loginItem.perform(.read) }
+                HStack {
+                    Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                    if !loginItem.busy {
+                        Button("Check again") { loginItem.perform(.read) }
+                    }
                 }
             }
         }

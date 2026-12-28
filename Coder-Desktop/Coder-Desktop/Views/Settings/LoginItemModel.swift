@@ -21,18 +21,41 @@ final class LoginItemModel: ObservableObject {
     }
 
     @Published private(set) var status: SMAppService.Status?
-    @Published private(set) var busy = false
+    enum Activity: Equatable {
+        case idle, waiting, delayed
+    }
+
+    @Published private(set) var activity: Activity = .idle
+    var busy: Bool { activity != .idle }
     @Published private(set) var message: String?
     private let service: @Sendable (Request) throws -> SMAppService.Status
 
-    init(service: @escaping @Sendable (Request) throws -> SMAppService.Status) {
+    private let timeout: Duration
+    private var deadline: Task<Void, Never>?
+
+    init(timeout: Duration = .seconds(5), service: @escaping @Sendable (Request) throws -> SMAppService.Status) {
+        self.timeout = timeout
         self.service = service
     }
 
     func perform(_ request: Request) {
         guard !busy else { return }
-        busy = true
+        activity = .waiting
         message = nil
+        // The synchronous request cannot be cancelled. Keep accepting its reply
+        // and prevent duplicate registrations or blocked workers on reopen.
+        deadline = Task { [weak self, timeout] in
+            do { try await Task.sleep(for: timeout) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            activity = .delayed
+            status = nil
+            message = switch request {
+            case .read:
+                "macOS is taking longer than expected to check this setting."
+            case .setEnabled:
+                "macOS is still processing the change. Check Login Items before trying again."
+            }
+        }
 
         // Even reading status makes a synchronous XPC call that can block indefinitely.
         // Keep it off both the UI thread and Swift's cooperative executor.
@@ -43,7 +66,10 @@ final class LoginItemModel: ObservableObject {
     }
 
     private func finish(_ result: Result<SMAppService.Status, Error>) {
-        busy = false
+        deadline?.cancel()
+        deadline = nil
+        activity = .idle
+        message = nil
         switch result {
         case let .success(value):
             status = value

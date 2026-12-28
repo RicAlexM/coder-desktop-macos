@@ -36,6 +36,32 @@ struct LoginItemModelTests {
         }
     }
 
+    @Test(arguments: [LoginItemModel.Request.read, .setEnabled(true)])
+    func stalledRequestOffersSystemSettingsAndRecoversOnLateReply(_ request: LoginItemModel.Request) async {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        await confirmation("Only one stalled request") { call in
+            let model = LoginItemModel(timeout: .milliseconds(30)) { operation in
+                call()
+                #expect(operation == request)
+                #expect(gate.wait(timeout: .now() + 5) == .success)
+                return .enabled
+            }
+            model.perform(request)
+            #expect(model.activity == .waiting)
+            #expect(await eventually(timeout: .seconds(2)) { @MainActor in model.activity == .delayed })
+            #expect(model.status == nil)
+            #expect(model.message?.contains(request == .read ? "check" : "change") == true)
+            let settings = NSHostingView(rootView: Form { LoginItemSection(loginItem: model) })
+            #expect(settings.fittingSize.height > 0)
+            model.perform(.read)
+            gate.signal()
+            #expect(await eventually(timeout: .seconds(2)) { @MainActor in model.activity == .idle })
+            #expect(model.status == .enabled)
+            #expect(model.message == nil)
+        }
+    }
+
     @Test
     func registrationUsesReportedStatusAndSurfacesApproval() async {
         let model = LoginItemModel { request in
