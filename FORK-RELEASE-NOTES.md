@@ -1,7 +1,8 @@
-<!-- release: v0.8.6-rev.6 -->
+<!-- release: v0.8.6-rev.7 -->
 
 ## Fixes
 
-- Keep the menu bar and Settings window responsive when macOS is slow to
-  check or change **Launch at login**. You can use the other settings while
-  Coder Desktop waits for macOS to respond.
+- If macOS takes more than five seconds to check or change **Launch at login**,
+  Settings now offers **Open Login Items** so you can review the setting in
+  macOS. The toggle updates when macOS replies. If you reopen Settings while
+  a request is pending, Coder Desktop keeps waiting for the original reply.
