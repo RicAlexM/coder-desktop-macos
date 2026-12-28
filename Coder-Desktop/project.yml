@@ -118,9 +118,6 @@ packages:
   Mocker:
     url: https://github.com/WeTransfer/Mocker
     from: 3.0.2
-  LaunchAtLogin:
-    url: https://github.com/sindresorhus/LaunchAtLogin-modern
-    from: 1.1.0
   GRPCCore:
     url: https://github.com/grpc/grpc-swift-2
     exactVersion: 2.4.4
@@ -225,7 +222,6 @@ targets:
           destination: executables
       - package: FluidMenuBarExtra
       - package: KeychainAccess
-      - package: LaunchAtLogin
       - package: SDWebImageSwiftUI
       - package: SDWebImageSVGCoder
       - package: Sparkle

@@ -1,5 +1,5 @@
 {
-  "originHash" : "693f9bd0b6c60c7238065c1fd09dcdc510f5dc2036aee025cd610b890e0a287d",
+  "originHash" : "0c72d2a5b73f06bc51feaa12d0a1512d98b40ffec5977f48255a966099bf2f8f",
   "pins" : [
     {
       "identity" : "fluid-menu-bar-extra",
@@ -43,15 +43,6 @@
       "location" : "https://github.com/kishikawakatsumi/KeychainAccess",
       "state" : {
         "revision" : "e0c7eebc5a4465a3c4680764f26b7a61f567cdaf"
-      }
-    },
-    {
-      "identity" : "launchatlogin-modern",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sindresorhus/LaunchAtLogin-modern",
-      "state" : {
-        "revision" : "a04ec1c363be3627734f6dad757d82f5d4fa8fcc",
-        "version" : "1.1.0"
       }
     },
     {

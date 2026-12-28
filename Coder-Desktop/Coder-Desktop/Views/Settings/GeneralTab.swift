@@ -1,15 +1,11 @@
-import LaunchAtLogin
 import SwiftUI
 import VPNLib
 
 struct GeneralTab<VPN: VPNService>: View {
-    @EnvironmentObject var state: AppState
     @EnvironmentObject var updater: UpdaterService
     var body: some View {
         Form {
-            Section {
-                LaunchAtLogin.Toggle("Launch at login")
-            }
+            LoginItemSection(loginItem: .shared)
             if !updater.disabled {
                 Section {
                     Toggle(isOn: $updater.autoCheckForUpdates) {
@@ -32,5 +28,30 @@ struct GeneralTab<VPN: VPNService>: View {
                 }
             }
         }.formStyle(.grouped)
+            .onAppear { LoginItemModel.shared.perform(.read) }
+    }
+}
+
+struct LoginItemSection: View {
+    @ObservedObject var loginItem: LoginItemModel
+
+    var body: some View {
+        Section {
+            if let status = loginItem.status {
+                Toggle("Launch at login", isOn: Binding(
+                    get: { status == .enabled },
+                    set: { loginItem.perform(.setEnabled($0)) }
+                ))
+                .disabled(loginItem.busy || status == .requiresApproval)
+            } else {
+                LabeledContent("Launch at login", value: loginItem.busy ? "Checking…" : "Unavailable")
+            }
+            if let message = loginItem.message {
+                Text(message).foregroundStyle(.secondary)
+                if !loginItem.busy {
+                    Button("Check again") { loginItem.perform(.read) }
+                }
+            }
+        }
     }
 }
