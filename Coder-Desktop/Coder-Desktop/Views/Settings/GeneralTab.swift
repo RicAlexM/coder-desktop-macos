@@ -42,7 +42,19 @@ struct LoginItemSection: View {
 
     var body: some View {
         Section {
-            if let status = loginItem.status {
+            if loginItem.agentEnabled || loginItem.offersAgent {
+                Toggle("Launch at login", isOn: Binding(
+                    get: { loginItem.agentEnabled },
+                    set: { loginItem.setAgentEnabled($0) }
+                ))
+                if loginItem.agentEnabled {
+                    Text("Turning this off removes the launch agent. macOS login items are managed separately.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("macOS hasn’t reported your login item. This switch uses a separate agent for your account.")
+                        .foregroundStyle(.secondary)
+                }
+            } else if let status = loginItem.status {
                 Toggle("Launch at login", isOn: Binding(
                     get: { status == .enabled },
                     set: { loginItem.perform(.setEnabled($0)) }
@@ -51,8 +63,13 @@ struct LoginItemSection: View {
             } else {
                 LabeledContent("Launch at login", value: loginItem.activity == .waiting ? "Checking…" : "Unavailable")
             }
-            if let message = loginItem.message {
-                Text(message).foregroundStyle(.secondary)
+            if let error = loginItem.agentError {
+                Text(error).foregroundStyle(.secondary)
+            }
+            if let message = loginItem.message, !loginItem.agentEnabled {
+                if !loginItem.offersAgent {
+                    Text(message).foregroundStyle(.secondary)
+                }
                 HStack {
                     Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
                     if !loginItem.busy {

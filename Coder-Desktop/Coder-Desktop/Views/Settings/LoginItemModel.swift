@@ -10,7 +10,7 @@ final class LoginItemModel: ObservableObject {
     }
 
     /// Keep one request in flight even if Settings is closed and reopened.
-    static let shared = LoginItemModel { request in
+    static let shared = LoginItemModel(agent: .current) { request in
         let service = SMAppService.mainApp
         switch request {
         case .read: break
@@ -28,18 +28,45 @@ final class LoginItemModel: ObservableObject {
     @Published private(set) var activity: Activity = .idle
     var busy: Bool { activity != .idle }
     @Published private(set) var message: String?
+    @Published private(set) var agentEnabled = false
+    @Published private(set) var agentError: String?
+    @Published private(set) var offersAgent = false
     private let service: @Sendable (Request) throws -> SMAppService.Status
-
+    private let agent: LoginAgent?
     private let timeout: Duration
     private var deadline: Task<Void, Never>?
 
-    init(timeout: Duration = .seconds(5), service: @escaping @Sendable (Request) throws -> SMAppService.Status) {
+    init(
+        timeout: Duration = .seconds(5), agent: LoginAgent? = nil,
+        service: @escaping @Sendable (Request) throws -> SMAppService.Status
+    ) {
+        self.agent = agent
         self.timeout = timeout
         self.service = service
     }
 
+    func setAgentEnabled(_ enabled: Bool) {
+        guard let agent, offersAgent || agentEnabled else { return }
+        do {
+            try agent.setEnabled(enabled)
+            agentEnabled = try agent.isConfigured()
+            agentError = nil
+        } catch {
+            agentError = error.localizedDescription
+        }
+    }
+
     func perform(_ request: Request) {
-        guard !busy else { return }
+        if request == .read, let agent {
+            do {
+                agentEnabled = try agent.isConfigured()
+                agentError = nil
+            } catch {
+                agentError = error.localizedDescription
+            }
+        }
+        guard !agentEnabled, !busy else { return }
+        offersAgent = false
         activity = .waiting
         message = nil
         // The synchronous request cannot be cancelled. Keep accepting its reply
@@ -48,6 +75,8 @@ final class LoginItemModel: ObservableObject {
             do { try await Task.sleep(for: timeout) } catch { return }
             guard let self, !Task.isCancelled else { return }
             activity = .delayed
+            offersAgent = request == .read && (status == nil || status == .notRegistered)
+                && agent != nil && agentError == nil
             status = nil
             message = switch request {
             case .read:
@@ -69,6 +98,7 @@ final class LoginItemModel: ObservableObject {
         deadline?.cancel()
         deadline = nil
         activity = .idle
+        offersAgent = false
         message = nil
         switch result {
         case let .success(value):
