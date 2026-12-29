@@ -1,8 +1,8 @@
-<!-- release: v0.8.6-rev.7 -->
+<!-- release: v0.8.6-rev.8 -->
 
 ## Fixes
 
-- If macOS takes more than five seconds to check or change **Launch at login**,
-  Settings now offers **Open Login Items** so you can review the setting in
-  macOS. The toggle updates when macOS replies. If you reopen Settings while
-  a request is pending, Coder Desktop keeps waiting for the original reply.
+- If macOS takes more than five seconds to report **Launch at login**, you
+  can use a separate launch agent for your Mac account. Turn the switch on
+  to open Coder Desktop in the background at your next sign-in. Turning it
+  off removes only that agent. macOS manages its own login items separately.
