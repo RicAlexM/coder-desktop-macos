@@ -442,12 +442,60 @@ class ReleaseValidationTests(unittest.TestCase):
             validate.check_run("ci.yml", run)
         run["conclusion"] = "success"
         jobs = [{"name": name, "conclusion": "success"} for name in validate.WORKFLOWS["ci.yml"]]
-        with patch.object(validate, "command", return_value=json.dumps({"jobs": jobs})):
+        with patch.object(validate, "command", return_value=json.dumps([{"jobs": jobs}])):
             self.assertTrue(validate.check_run("ci.yml", run))
         jobs[0]["conclusion"] = "skipped"
-        with patch.object(validate, "command", return_value=json.dumps({"jobs": jobs})):
+        with patch.object(validate, "command", return_value=json.dumps([{"jobs": jobs}])):
             with self.assertRaisesRegex(ValueError, "every required job"):
                 validate.check_run("ci.yml", run)
+
+    def test_go_codeql_and_new_jobs_must_pass(self):
+        workflow = "codeql-fork.yml"
+        run = {"id": 8, "status": "completed", "conclusion": "success", "html_url": "https://example.com"}
+        jobs = [{"name": name, "conclusion": "success"} for name in ("Analyze (swift)", "Analyze (actions)")]
+        for extra in ([], [{"name": "Analyze (go)", "conclusion": "skipped"}],
+                      [{"name": "Analyze (go)", "conclusion": "success"}, {"name": "new", "conclusion": "neutral"}]):
+            with patch.object(validate, "command", return_value=json.dumps([{"jobs": jobs}, {"jobs": extra}])):
+                with self.assertRaisesRegex(ValueError, "every required job"):
+                    validate.check_run(workflow, run)
+
+    def test_commit_checks_include_external_checks_and_legacy_statuses(self):
+        release = {"check_suite_id": 1}
+        check = {"app": {"id": 7}, "name": "review", "check_suite": {"id": 2},
+                 "id": 3, "status": "completed", "conclusion": "success"}
+        publish = dict(check, check_suite={"id": 1}, status="in_progress", conclusion=None)
+        with patch.object(validate, "paged", side_effect=[[release], [publish, check], []]):
+            validate.check_commit(self.commit)
+        for conclusion in ("failure", "skipped", "neutral", "cancelled", "timed_out", None):
+            newer = dict(check, id=4, conclusion=conclusion, status="completed" if conclusion else "queued")
+            with patch.object(validate, "paged", side_effect=[[release], [newer, check], []]):
+                with self.assertRaisesRegex(ValueError, "review"):
+                    validate.check_commit(self.commit)
+        with patch.object(validate, "paged", side_effect=[[], [check], [{"context": "external", "state": "pending"}]]):
+            with self.assertRaisesRegex(ValueError, "external"):
+                validate.check_commit(self.commit)
+        with patch.object(validate, "paged", side_effect=[[release], [publish]]):
+            with self.assertRaisesRegex(ValueError, "No checks"):
+                validate.check_commit(self.commit)
+
+    def test_final_gate_never_dispatches_or_waits_for_missing_or_running_checks(self):
+        with patch.object(validate, "dispatch_missing") as dispatch, patch.object(validate.time, "sleep") as sleep:
+            for run in (None, {"status": "in_progress"}):
+                with patch.object(validate, "latest_run", return_value=run):
+                    with self.assertRaises(ValueError):
+                        validate.validate(self.commit, final=True)
+            dispatch.assert_not_called()
+            sleep.assert_not_called()
+
+    def test_final_gate_rechecks_both_commits_and_propagates_failure(self):
+        archive = "b" * 40
+        env = {"RELEASE_COMMIT": self.commit, "ARCHIVE_COMMIT": archive, "FINAL_CHECK": "true"}
+        with patch.dict(os.environ, env), patch.object(validate, "latest_run", return_value={"id": 7}), \
+                patch.object(validate, "check_run", return_value=True), \
+                patch.object(validate, "check_commit", side_effect=[None, ValueError("blocked")]) as checked:
+            with self.assertRaisesRegex(ValueError, "blocked"):
+                validate.main()
+            self.assertEqual([call.args[0] for call in checked.call_args_list], [self.commit, archive])
 
     def test_missing_workflow_dispatch_requires_current_main(self):
         with patch.object(validate, "command", side_effect=[json.dumps({"object": {"sha": self.commit}}), ""]) as command:
@@ -462,8 +510,10 @@ class ReleaseValidationTests(unittest.TestCase):
                 patch.object(validate, "latest_run", side_effect=[None, None, {"id": 5}, {"id": 5}]), \
                 patch.object(validate, "dispatch_missing") as dispatch, \
                 patch.object(validate, "check_run", side_effect=[False, True]), \
+                patch.object(validate, "check_commit") as check_commit, \
                 patch.object(validate.time, "sleep"):
             validate.validate(self.commit)
+            check_commit.assert_called_once_with(self.commit)
             dispatch.assert_called_once_with("ci.yml", self.commit)
 
     def test_timeout_and_invalid_commit(self):

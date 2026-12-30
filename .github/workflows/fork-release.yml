@@ -73,6 +73,8 @@ jobs:
     permissions:
       contents: read
       actions: write
+      checks: read
+      statuses: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,11 +84,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
           ARCHIVE_COMMIT: ${{ needs.plan.outputs.archive_commit }}
-        run: |
-          python3 -B scripts/fork-release/validate.py
-          if [[ "$ARCHIVE_COMMIT" != "$RELEASE_COMMIT" ]]; then
-            RELEASE_COMMIT="$ARCHIVE_COMMIT" python3 -B scripts/fork-release/validate.py
-          fi
+        run: python3 -B scripts/fork-release/validate.py
 
   build:
     needs: plan
@@ -205,6 +203,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+      checks: read
+      statuses: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -221,7 +222,8 @@ jobs:
           GH_REPO: RicAlexM/coder-desktop-macos
           TAG: ${{ needs.plan.outputs.tag }}
           PARENT: ${{ needs.plan.outputs.parent }}
-          COMMIT: ${{ needs.plan.outputs.commit }}
+          RELEASE_COMMIT: ${{ needs.plan.outputs.commit }}
+          ARCHIVE_COMMIT: ${{ needs.plan.outputs.archive_commit }}
           PREVIOUS: ${{ needs.plan.outputs.previous }}
           UPSTREAM_COMMIT: ${{ needs.plan.outputs.upstream_commit }}
           LATEST: ${{ needs.plan.outputs.latest }}
@@ -229,11 +231,11 @@ jobs:
           set -euo pipefail
           (cd signed && sha256sum -c SHA256SUMS.txt)
           if existing="$(gh release view "$TAG" --json isDraft,targetCommitish 2>/dev/null)"; then
-            jq -e --arg commit "$COMMIT" '.isDraft and .targetCommitish == $commit' <<< "$existing"
+            jq -e --arg commit "$RELEASE_COMMIT" '.isDraft and .targetCommitish == $commit' <<< "$existing"
           else
-            python3 scripts/fork-release/release_notes.py "$TAG" "$PARENT" "$COMMIT" "$PREVIOUS" \
+            python3 scripts/fork-release/release_notes.py "$TAG" "$PARENT" "$RELEASE_COMMIT" "$PREVIOUS" \
               "$UPSTREAM_COMMIT" > "$RUNNER_TEMP/release-notes.md"
-            gh release create "$TAG" --draft --target "$COMMIT" --title "$TAG" \
+            gh release create "$TAG" --draft --target "$RELEASE_COMMIT" --title "$TAG" \
               --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
           # Upload only to a draft, and never replace an already uploaded asset.
@@ -249,5 +251,7 @@ jobs:
               gh release upload "$TAG" "$asset"
             fi
           done
+          # Signing and upload can outlast a new scan or rerun on either commit.
+          FINAL_CHECK=true python3 -B scripts/fork-release/validate.py
           gh release edit "$TAG" --draft=false --latest="$LATEST"
           gh release view "$TAG" --json url,isDraft,tagName,assets
