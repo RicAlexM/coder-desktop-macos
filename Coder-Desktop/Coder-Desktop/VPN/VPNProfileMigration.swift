@@ -1,6 +1,6 @@
+import CoreGraphics
 import Foundation
 import NetworkExtension
-import SystemConfiguration
 
 /// A versioned marker in our own VPN profile distinguishes a configuration
 /// created by the distributed app from older development-signed profiles.
@@ -36,8 +36,15 @@ enum VPNProfileMigration {
     }
 
     static var awaitingConsoleSession: Bool {
-        var consoleUserID: uid_t = 0
-        guard SCDynamicStoreCopyConsoleUser(nil, &consoleUserID, nil) != nil else { return true }
-        return consoleUserID != getuid()
+        !canPresentApproval(session: CGSessionCopyCurrentDictionary() as? [String: Any], userID: getuid())
+    }
+
+    /// The primary console can belong to another user while this GUI session
+    /// is active on its own console. Check the session that will show the prompt.
+    static func canPresentApproval(session: [String: Any]?, userID: uid_t) -> Bool {
+        guard let session, let sessionUserID = session[kCGSessionUserIDKey] as? uid_t else { return false }
+        return sessionUserID == userID &&
+            session[kCGSessionOnConsoleKey] as? Bool == true &&
+            session[kCGSessionLoginDoneKey] as? Bool == true
     }
 }

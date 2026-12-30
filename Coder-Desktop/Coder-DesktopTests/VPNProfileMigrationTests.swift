@@ -1,8 +1,33 @@
 @testable import Coder_Desktop
+import CoreGraphics
 import NetworkExtension
 import Testing
 
 struct VPNProfileMigrationTests {
+    @Test
+    func vpnApprovalUsesTheCallingSessionEvenWhenAnotherUserOwnsThePrimaryConsole() {
+        let active: [String: Any] = [
+            kCGSessionUserIDKey: NSNumber(value: 501),
+            kCGSessionOnConsoleKey: true,
+            kCGSessionLoginDoneKey: true,
+        ]
+        #expect(VPNProfileMigration.canPresentApproval(session: active, userID: 501))
+        #expect(!VPNProfileMigration.canPresentApproval(session: active, userID: 502))
+    }
+
+    @Test
+    func vpnApprovalWaitsForAnActiveLoggedInSession() {
+        var session: [String: Any] = [kCGSessionUserIDKey: 501, kCGSessionOnConsoleKey: false,
+                                      kCGSessionLoginDoneKey: true]
+        #expect(!VPNProfileMigration.canPresentApproval(session: session, userID: 501))
+        session[kCGSessionOnConsoleKey] = true
+        session[kCGSessionLoginDoneKey] = false
+        #expect(!VPNProfileMigration.canPresentApproval(session: session, userID: 501))
+        session.removeValue(forKey: kCGSessionLoginDoneKey)
+        #expect(!VPNProfileMigration.canPresentApproval(session: session, userID: 501))
+        #expect(!VPNProfileMigration.canPresentApproval(session: nil, userID: 501))
+    }
+
     @Test
     func refreshesOnlyAnUnmarkedOrOlderReleaseProfile() {
         let requested = NETunnelProviderProtocol()
@@ -54,6 +79,23 @@ struct VPNProfileMigrationTests {
 
 @MainActor
 struct IndependentConnectionStateTests {
+    @Test
+    func cancelPendingApprovalKeepsTheAccountConnected() async {
+        let service = CoderVPNService()
+        service.state = .connected
+        service.systemVPNRequested = true
+        service.sysExtnState = .installed
+        service.neState = .awaitingConsoleSession
+        #expect(service.systemVPNState == .failed(.networkExtensionError(.awaitingConsoleSession)))
+
+        await service.stopSystemVPN()
+
+        #expect(!service.systemVPNRequested)
+        #expect(service.neState == .unconfigured)
+        #expect(service.systemVPNState == .disabled)
+        #expect(service.state == .connected)
+    }
+
     @Test
     func vpnTransitionsDoNotChangeTheAccountConnectionOrStopFileSync() async {
         let service = CoderVPNService()

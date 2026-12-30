@@ -19,11 +19,15 @@ struct SystemVPNSection<VPN: VPNService>: View {
         [.configuring, .connecting, .disconnecting].contains(vpn.systemVPNState)
     }
 
+    private var waitingForSession: Bool {
+        vpn.systemVPNState == .failed(.networkExtensionError(.awaitingConsoleSession))
+    }
+
     var body: some View {
         Section {
             Toggle(isOn: Binding(
-                get: { vpn.systemVPNState == .connected || vpn.systemVPNState == .connecting ||
-                    vpn.systemVPNState == .configuring
+                get: { waitingForSession || vpn.systemVPNState == .connected ||
+                    vpn.systemVPNState == .connecting || vpn.systemVPNState == .configuring
                 },
                 set: { enabled in
                     Task {
@@ -57,8 +61,8 @@ struct SystemVPNSection<VPN: VPNService>: View {
         case .failed(.systemExtensionError(.needsUserApproval)):
             ApprovalRequiredView(message: "Approve the Coder network extension", action: openSystemExtensionSettings)
         case .failed(.networkExtensionError(.awaitingConsoleSession)):
-            Text("macOS VPN approval requires the active Mac login session.").foregroundStyle(.secondary)
-            Button("Retry VPN configuration") { Task { await vpn.startSystemVPN() } }
+            Text("Switch to this Mac login session to approve the VPN. Coder Desktop will retry automatically.")
+                .foregroundStyle(.secondary)
         case let .failed(error):
             Text(error.description).foregroundStyle(.red)
             Button("Retry VPN") { Task { await vpn.startSystemVPN() } }

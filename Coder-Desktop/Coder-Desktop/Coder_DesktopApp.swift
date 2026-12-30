@@ -214,8 +214,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func sessionDidBecomeActive(_: Notification) {
-        if vpn.systemVPNRequested, vpn.neState == .awaitingConsoleSession, state.hasSession {
-            Task { await vpn.startSystemVPN() }
+        Task { @MainActor in
+            guard vpn.systemVPNRequested, vpn.neState == .awaitingConsoleSession, state.hasSession else { return }
+            await vpn.startSystemVPN()
         }
     }
 

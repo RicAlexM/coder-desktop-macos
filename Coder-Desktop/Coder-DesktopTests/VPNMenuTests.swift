@@ -79,15 +79,17 @@ struct SystemVPNSectionTests {
     }
 
     @Test
-    func vpnApprovalIsContainedInSettings() async throws {
+    func pendingVPNApprovalShowsTheRequestAndExplainsAutomaticRetry() async throws {
         defer { state.clearSession() }
         try state.login(baseAccessURL: #require(URL(string: "https://coder.example.com")), sessionToken: "fake-token")
         vpn.state = .connected
         vpn.systemVPNState = .failed(.networkExtensionError(.awaitingConsoleSession))
         try await ViewHosting.host(sut.environmentObject(vpn).environmentObject(state)) {
             try await sut.inspection.inspect { view in
-                _ = try view.find(text: "macOS VPN approval requires the active Mac login session.")
-                _ = try view.find(button: "Retry VPN configuration")
+                #expect(try view.find(ViewType.Toggle.self).isOn())
+                _ = try view.find(
+                    text: "Switch to this Mac login session to approve the VPN. Coder Desktop will retry automatically."
+                )
                 #expect(vpn.state == .connected)
             }
         }

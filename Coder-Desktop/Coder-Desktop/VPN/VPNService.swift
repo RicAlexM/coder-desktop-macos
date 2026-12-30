@@ -178,6 +178,10 @@ final class CoderVPNService: NSObject, VPNService {
     func stopSystemVPN() async {
         systemVPNRequested = false
         startSystemVPNWhenSignedIn = false
+        if neState == .awaitingConsoleSession {
+            neState = .unconfigured
+            return
+        }
         guard let proto = accountConfiguration else { return }
         enqueueConfiguration { [self] in
             await stopTunnel(proto: proto)
