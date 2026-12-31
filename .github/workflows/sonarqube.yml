@@ -73,7 +73,7 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: |
-          go -C Coder-Desktop/AccountTransport test -mod=readonly -coverprofile="$RUNNER_TEMP/account.cover" ./...
+          go -C Coder-Desktop/AccountTransport test -tags=slim -mod=readonly -coverprofile="$RUNNER_TEMP/account.cover" ./...
           sed 's#^dev.ricalexm.coderdesktop/transport/#Coder-Desktop/AccountTransport/#' "$RUNNER_TEMP/account.cover" > coverage-reports/account.cover
 
       - name: Scan and evaluate quality gate

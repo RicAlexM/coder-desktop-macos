@@ -140,7 +140,15 @@ jobs:
         env:
           CODER_TEST_FOREIGN_PEER: '1'
           CGO_ENABLED: '0'
-        run: go -C Coder-Desktop/AccountTransport test -mod=readonly ./...
+        working-directory: Coder-Desktop/AccountTransport
+        run: |
+          set -euo pipefail
+          go test -tags=slim -mod=readonly ./...
+          go list -tags=slim -mod=readonly -deps -test ./... > "$RUNNER_TEMP/transport-packages"
+          if grep -Fx 'go.opentelemetry.io/otel/exporters/otlp/otlptrace' "$RUNNER_TEMP/transport-packages"; then
+            echo '::error::The desktop transport unexpectedly imports the server trace exporter.'
+            exit 1
+          fi
 
       # The tests need all first-party products, so prepare the reusable dependency cache after execution.
       - name: Remove app and test products before caching

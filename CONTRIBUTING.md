@@ -20,11 +20,13 @@ version pinned in `Coder-Desktop/AccountTransport/go.mod`. Install Go with
 toolchain auto-selection enabled before running `make`. The normal build
 produces the universal embedded executable for Intel and Apple Silicon.
 
-When changing the transport dependencies, verify the locked module with
-`go test -mod=readonly` and the macOS and Linux builds. Go's tidy command also
-loads the upstream Coder SDK's own test dependencies, so check whether newly
-introduced modules are needed by the transport or its tests using
-`go list -deps -test -mod=readonly`.
+Use the Coder SDK's `slim` build tag for every transport build and test. It
+omits the server-side tracing exporter and its dependencies from the desktop
+helper. After changing dependencies, run `go test -tags=slim -mod=readonly ./...`
+in the transport directory and verify the macOS and Linux builds. Check the
+modules in `go list -tags=slim -deps -test -mod=readonly ./...` across targets
+before committing manifest changes. `go mod tidy` includes code behind other
+build tags and the upstream SDK's own test dependencies.
 
 ## Setting Up the Development Environment
 

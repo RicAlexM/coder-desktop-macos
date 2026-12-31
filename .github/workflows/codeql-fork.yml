@@ -22,7 +22,8 @@ jobs:
     if: github.repository == 'RicAlexM/coder-desktop-macos'
     name: Analyze (${{ matrix.language }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # Cold Intel package resolution and the instrumented Swift build can exceed 45 minutes.
+    timeout-minutes: ${{ matrix.language == 'swift' && 60 || 45 }}
     env:
       GIT_TERMINAL_PROMPT: "0"
       CODEQL_EXTRACTOR_GO_BUILD_TRACING: ${{ matrix.language == 'go' && 'on' || '' }}
@@ -237,7 +238,7 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           command -v go
-          go build -a -mod=readonly -o "$RUNNER_TEMP/coder-account-transport" .
+          go build -a -tags=slim -mod=readonly -o "$RUNNER_TEMP/coder-account-transport" .
 
       - name: Analyze results
         id: analysis

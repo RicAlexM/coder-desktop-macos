@@ -77,10 +77,10 @@ setup: \
 	$(ACCOUNT_TRANSPORT) \
 	$(XCPROJECT)
 
-$(ACCOUNT_TRANSPORT): $(wildcard $(PROJECT)/AccountTransport/*.go) $(PROJECT)/AccountTransport/go.mod $(PROJECT)/AccountTransport/go.sum
+$(ACCOUNT_TRANSPORT): Makefile $(wildcard $(PROJECT)/AccountTransport/*.go) $(PROJECT)/AccountTransport/go.mod $(PROJECT)/AccountTransport/go.sum
 	cd $(PROJECT)/AccountTransport && \
-		CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags='-s -w' -mod=readonly -o ../Resources/coder-account-transport-arm64 . && \
-		CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags='-s -w' -mod=readonly -o ../Resources/coder-account-transport-amd64 .
+		CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -tags=slim -trimpath -ldflags='-s -w' -mod=readonly -o ../Resources/coder-account-transport-arm64 . && \
+		CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -tags=slim -trimpath -ldflags='-s -w' -mod=readonly -o ../Resources/coder-account-transport-amd64 .
 	lipo -create $(ACCOUNT_TRANSPORT)-arm64 $(ACCOUNT_TRANSPORT)-amd64 -output $(ACCOUNT_TRANSPORT)
 	rm -f $(ACCOUNT_TRANSPORT)-arm64 $(ACCOUNT_TRANSPORT)-amd64
 
