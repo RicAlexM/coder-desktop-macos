@@ -84,6 +84,7 @@ struct IndependentConnectionStateTests {
         let service = CoderVPNService()
         let manager = NETunnelProviderManager()
         service.state = .connected
+        service.sysExtnState = .installed
         service.systemVPNRequested = true
 
         service.systemVPNDidDisconnect(manager.connection)
