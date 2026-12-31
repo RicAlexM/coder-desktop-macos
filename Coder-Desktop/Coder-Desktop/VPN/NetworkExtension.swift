@@ -155,11 +155,28 @@ extension CoderVPNService {
             tunnelState = .connecting
             try tm.connection.startVPNTunnel()
             neState = .enabled
+            checkTunnelStart(proto: proto)
             logger.debug("started tunnel")
         } catch {
             logger.error("start tunnel: \(error)")
             neState = .failed("Failed to start VPN tunnel: \(error.localizedDescription)")
             tunnelState = .disabled
+        }
+    }
+
+    /// macOS may reject an offline start before delivering a status change.
+    /// Re-read the saved profile once. Never restart or stop a tunnel here.
+    private func checkTunnelStart(proto: NETunnelProviderProtocol) {
+        tunnelStartCheck?.cancel()
+        let generation = accountGeneration
+        tunnelStartCheck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self,
+                  let manager = try? await getTunnelManager(proto: proto),
+                  !Task.isCancelled, systemVPNRequested, tunnelState == .connecting,
+                  accountGeneration == generation, matchesAccount(proto),
+                  manager.connection.status == .disconnected else { return }
+            systemVPNDidDisconnect(manager.connection)
         }
     }
 

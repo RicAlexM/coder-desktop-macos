@@ -103,6 +103,19 @@ struct IndependentConnectionStateTests {
         #expect(service.state == .connected)
     }
 
+    @Test(arguments: [VPNServiceState.connected, .disconnecting, .disabled])
+    func leavingStartupCancelsThePendingStatusCheck(next: VPNServiceState) {
+        let service = CoderVPNService()
+        service.tunnelState = .connecting
+        let check = Task<Void, Never> {}
+        service.tunnelStartCheck = check
+        service.tunnelState = .connecting
+        #expect(!check.isCancelled)
+        service.tunnelState = next
+        #expect(check.isCancelled)
+        #expect(service.tunnelStartCheck == nil)
+    }
+
     @Test
     func cancelPendingApprovalKeepsTheAccountConnected() async {
         let service = CoderVPNService()

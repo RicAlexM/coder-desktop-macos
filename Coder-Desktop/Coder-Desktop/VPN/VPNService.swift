@@ -77,8 +77,13 @@ final class CoderVPNService: NSObject, VPNService {
 
     @Published var systemVPNRequested = false
     private var startSystemVPNWhenSignedIn = false
+    var tunnelStartCheck: Task<Void, Never>?
     @Published var tunnelState: VPNServiceState = .disabled {
         didSet {
+            if tunnelState != .connecting {
+                tunnelStartCheck?.cancel()
+                tunnelStartCheck = nil
+            }
             if tunnelState == .connecting {
                 progress = .init(stage: .initial, downloadProgress: nil)
             }
