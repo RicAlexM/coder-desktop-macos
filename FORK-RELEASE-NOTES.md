@@ -1,8 +1,15 @@
-<!-- release: v0.8.6-rev.8 -->
+<!-- release: v0.8.6-rev.9 -->
 
 ## Fixes
 
-- If macOS takes more than five seconds to report **Launch at login**, you
-  can use a separate launch agent for your Mac account. Turn the switch on
-  to open Coder Desktop in the background at your next sign-in. Turning it
-  off removes only that agent. macOS manages its own login items separately.
+- On Macs with multiple users signed in, Coder Desktop now checks the active
+  desktop of the user requesting VPN approval. A different user can own the
+  primary console while you use a separate graphical session.
+- If your session is inactive, **Network** settings shows the pending VPN
+  request. Coder Desktop retries when your session becomes active. Turn the
+  switch off to cancel while keeping your account and File Sync connected.
+
+## Maintenance
+
+- The per-account connection helper now uses the Coder SDK’s slim build,
+  which leaves out the server trace exporter and its dependencies.
