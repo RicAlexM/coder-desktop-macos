@@ -170,7 +170,6 @@ final class CoderVPNService: NSObject, VPNService {
                   tunnelState != .connected, tunnelState != .connecting else { return }
             await configureNetworkExtension(proto: proto)
             guard systemVPNRequested, matchesAccount(proto), neState == .disabled else { return }
-            tunnelState = .connecting
             await startTunnel(proto: proto)
         }
     }
@@ -238,7 +237,6 @@ final class CoderVPNService: NSObject, VPNService {
                     }
                     await configureNetworkExtension(proto: proto)
                     guard systemVPNRequested, matchesAccount(proto), neState == .disabled else { return }
-                    tunnelState = .connecting
                     await startTunnel(proto: proto)
                 }
             }
@@ -289,7 +287,11 @@ extension CoderVPNService {
         }
     }
 
-    private func systemVPNDidDisconnect(_ connection: NETunnelProviderSession) {
+    func systemVPNDidDisconnect(_ connection: NEVPNConnection) {
+        // Loading or saving an idle profile can report .disconnected before
+        // startVPNTunnel. Only a running or starting tunnel can disconnect.
+        if systemVPNRequested, tunnelState.canBeStarted { return }
+
         let generation = accountGeneration
         let wasRequested = systemVPNRequested
         systemVPNRequested = false

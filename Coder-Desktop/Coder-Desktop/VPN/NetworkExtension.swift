@@ -152,6 +152,7 @@ extension CoderVPNService {
                 vpnDidUpdate(connection)
                 return
             }
+            tunnelState = .connecting
             try tm.connection.startVPNTunnel()
             neState = .enabled
             logger.debug("started tunnel")

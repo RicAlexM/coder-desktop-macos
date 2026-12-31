@@ -8,6 +8,8 @@
 - If your session is inactive, **Network** settings shows the pending VPN
   request. Coder Desktop retries when your session becomes active. Turn the
   switch off to cancel while keeping your account and File Sync connected.
+- After you allow the VPN configuration, Coder Desktop continues connecting
+  even when macOS reports the new profile as disconnected during setup.
 
 ## Maintenance
 

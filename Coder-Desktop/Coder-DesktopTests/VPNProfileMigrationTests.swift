@@ -80,6 +80,29 @@ struct VPNProfileMigrationTests {
 @MainActor
 struct IndependentConnectionStateTests {
     @Test
+    func idleProfileNotificationsPreserveVPNApprovalAndRetry() {
+        let service = CoderVPNService()
+        let manager = NETunnelProviderManager()
+        service.state = .connected
+        service.systemVPNRequested = true
+
+        service.systemVPNDidDisconnect(manager.connection)
+        #expect(service.systemVPNRequested)
+        #expect(service.tunnelState == .disabled)
+
+        service.neState = .failed("Permission denied")
+        service.systemVPNDidDisconnect(manager.connection)
+        #expect(service.systemVPNRequested)
+        #expect(service.systemVPNState == .failed(.networkExtensionError(.failed("Permission denied"))))
+
+        service.tunnelState = .connecting
+        service.systemVPNDidDisconnect(manager.connection)
+        #expect(!service.systemVPNRequested)
+        #expect(service.tunnelState == .disabled)
+        #expect(service.state == .connected)
+    }
+
+    @Test
     func cancelPendingApprovalKeepsTheAccountConnected() async {
         let service = CoderVPNService()
         service.state = .connected
